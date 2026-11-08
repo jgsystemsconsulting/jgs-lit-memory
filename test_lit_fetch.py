@@ -2365,6 +2365,39 @@ def test_ensure_corpus_rejects_symlinked_subdir():
         assert list(outside.iterdir()) == []
 
 
+def test_poisoned_corpus_writes_stay_confined():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        lit = root / ".lit"
+        outside = root / "outside"
+        outside.mkdir()
+        lit.mkdir()
+        lit_fetch.ensure_corpus(lit)
+        # poison: replace graph dir with a symlink to outside
+        (lit / "graph").rmdir()
+        if not _symlink_or_skip(lit / "graph", outside):
+            return  # platform skip
+        try:
+            lit_fetch.write_record({"id": "W2741809807"}, lit)
+            lit_fetch.save_aliases(lit, {})
+            lit_fetch.write_edges(lit, [])
+            lit_fetch.regenerate_index(lit)
+            raise AssertionError("expected IdentityError on a poisoned corpus")
+        except lit_fetch.IdentityError:
+            pass
+        assert list(outside.iterdir()) == []
+        # briefs sibling control stays refused
+        (lit / "briefs").rmdir()
+        if not _symlink_or_skip(lit / "briefs", outside):
+            return
+        try:
+            lit_fetch.ensure_brief_stub(lit, "W2741809807")
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError:
+            pass
+        assert list(outside.iterdir()) == []
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2448,6 +2481,7 @@ CHECKS = [
     test_graph_writes_reject_symlink_escape,
     test_root_file_writes_reject_symlink_escape,
     test_ensure_corpus_rejects_symlinked_subdir,
+    test_poisoned_corpus_writes_stay_confined,
 ]
 
 
