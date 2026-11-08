@@ -737,6 +737,41 @@ def remap_brief(lit_dir, old, new):
     old_p.unlink()
 
 
+def rewrite_related_briefs(lit_dir, old, new):
+    """Repoint agent.related_in_corpus old -> new across all briefs.
+
+    Per-brief best effort: a corrupt brief is skipped with a stderr note and
+    the merge proceeds; the audit gate owns corrupt-file reporting."""
+    for p in sorted((Path(lit_dir) / "briefs").glob("*.json")):
+        stem = p.stem
+        try:
+            brief = json.loads(p.read_text(encoding="utf-8"))
+            related = (brief.get("agent") or {}).get("related_in_corpus")
+            if not isinstance(related, list):
+                continue
+            changed = False
+            out = []
+            for entry in related:
+                rid = entry.get("id") if isinstance(entry, dict) else None
+                if rid == old:
+                    if new == stem or any(
+                            (e or {}).get("id") == new
+                            for e in related if e is not entry) or any(
+                            (e or {}).get("id") == new for e in out):
+                        changed = True
+                        continue  # self-link or duplicate: drop
+                    entry = dict(entry, id=new)
+                    changed = True  # pure rewrite must also fire the write
+                out.append(entry)
+            if changed or len(out) != len(related):
+                brief.setdefault("agent", {})["related_in_corpus"] = out
+                atomic_write(brief_path(lit_dir, stem),
+                             json.dumps(brief, indent=2, ensure_ascii=False) + "\n")
+        except Exception:
+            print("skipping unreadable or unwritable brief for related_in_corpus rewrite: {0}".format(stem),
+                  file=sys.stderr)
+
+
 def write_edges(lit_dir, new_edges):
     """Union new edges into edges.jsonl, healing as we go: existing and new
     endpoints are both remapped through the full alias table before the union,
@@ -1554,6 +1589,7 @@ def verb_merge(lit_dir, raw_old, raw_new):
     aliases[old] = new
     save_aliases(lit_dir, aliases)
     old_p.unlink()
+    rewrite_related_briefs(lit_dir, old, new)
     write_edges(lit_dir, [])
     regenerate_index(lit_dir)
     print("merged: {0} -> {1}".format(old, new))

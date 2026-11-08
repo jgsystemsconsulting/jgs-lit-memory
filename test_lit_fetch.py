@@ -2496,6 +2496,48 @@ def test_merge_rejects_reverse_alias_cycle():
         assert (lit / "briefs" / "W2.json").read_bytes() == b2  # untouched
 
 
+def test_merge_rewrites_bystander_related_ids():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2", "W3", "W4"))
+        # W2 (kept winner) also cites W3 so the post-merge related list is
+        # non-empty (audit requires related_in_corpus) after the W1 entry
+        # self-links and is dropped.
+        write_brief_file(lit, "W2", _ready_brief("W2", related_in_corpus=[
+            {"id": "W3", "note": "n"}, {"id": "W1", "note": "n"}]))
+        write_brief_file(lit, "W3", _ready_brief("W3", related_in_corpus=[
+            {"id": "W1", "note": "n"}]))
+        write_brief_file(lit, "W4", _ready_brief("W4", related_in_corpus=[
+            {"id": "W1", "note": "n"}, {"id": "W2", "note": "n"}]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        w3 = json.loads((lit / "briefs" / "W3.json").read_text(encoding="utf-8"))
+        w4 = json.loads((lit / "briefs" / "W4.json").read_text(encoding="utf-8"))
+        w2 = json.loads((lit / "briefs" / "W2.json").read_text(encoding="utf-8"))
+        assert w3["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
+        # old entry dropped wholesale: new already listed, note not preserved
+        assert w4["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
+        assert w2["agent"]["related_in_corpus"] == [{"id": "W3", "note": "n"}]
+        assert lit_fetch.verb_audit(lit) == 0
+
+
+def test_merge_skips_corrupt_bystander():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2", "W3", "W4"))
+        (lit / "briefs" / "W3.json").write_bytes(b"{oops")
+        write_brief_file(lit, "W4", _ready_brief("W4", related_in_corpus=[
+            {"id": "W1", "note": "n"}]))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        assert ("skipping unreadable or unwritable brief for "
+                "related_in_corpus rewrite: W3") in err.getvalue()
+        assert (lit / "briefs" / "W3.json").read_bytes() == b"{oops"
+        w4 = json.loads((lit / "briefs" / "W4.json").read_text(encoding="utf-8"))
+        assert w4["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2584,6 +2626,8 @@ CHECKS = [
     test_merge_corrupt_brief_no_half_apply,
     test_merge_error_messages_split,
     test_merge_rejects_reverse_alias_cycle,
+    test_merge_rewrites_bystander_related_ids,
+    test_merge_skips_corrupt_bystander,
 ]
 
 
