@@ -697,7 +697,7 @@ def load_aliases(lit_dir):
 
 
 def save_aliases(lit_dir, aliases):
-    atomic_write(Path(lit_dir) / "graph" / "aliases.json",
+    atomic_write(confined_path(lit_dir, "graph", "aliases.json"),
                  json.dumps(aliases, indent=2, sort_keys=True) + "\n")
 
 
@@ -745,7 +745,7 @@ def write_edges(lit_dir, new_edges):
     aliases = load_aliases(lit_dir)
     existing = remap_edges(load_edges(lit_dir), aliases)
     combined = union_edges(existing, remap_edges(new_edges, aliases))
-    atomic_write(Path(lit_dir) / "graph" / "edges.jsonl",
+    atomic_write(confined_path(lit_dir, "graph", "edges.jsonl"),
                  "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in combined))
     return len(combined)
 

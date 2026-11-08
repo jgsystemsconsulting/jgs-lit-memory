@@ -2295,6 +2295,37 @@ def test_audit_and_merge_end_to_end():
         edges = {(e["source"], e["target"]) for e in lit_fetch.load_edges(lit)}
         assert edges == {("W2", "W5"), ("W3", "W2")}
 
+def _symlink_or_skip(link, target):
+    try:
+        os.symlink(str(target), str(link), target_is_directory=target.is_dir())
+    except (OSError, NotImplementedError):
+        print("SKIP symlink fixtures unavailable on this platform: " + link.name)
+        return False
+    return True
+
+
+def test_graph_writes_reject_symlink_escape():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        lit = root / ".lit"
+        outside = root / "outside"
+        outside.mkdir()
+        lit.mkdir()
+        if not _symlink_or_skip(lit / "graph", outside):
+            return  # platform cannot create symlinks; skip
+        try:
+            lit_fetch.save_aliases(lit, {"a": "b"})
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError as exc:
+            assert "path escapes corpus:" in str(exc)
+        try:
+            lit_fetch.write_edges(lit, [{"source": "a", "target": "b"}])
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError:
+            pass
+        assert list(outside.iterdir()) == []  # nothing landed outside
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2375,6 +2406,7 @@ CHECKS = [
     test_paper_id_accepts_local,
     test_audit_problems,
     test_audit_and_merge_end_to_end,
+    test_graph_writes_reject_symlink_escape,
 ]
 
 
