@@ -2445,11 +2445,13 @@ def test_merge_corrupt_brief_no_half_apply():
         assert (lit / "papers" / "W1.json").exists()          # paper intact
         # case 2: both briefs present, duplicate corrupt -> abort, not discard
         write_brief_file(lit, "W2", lit_fetch.new_brief("W2"))
+        kept_bytes = (lit / "briefs" / "W2.json").read_bytes()
         with contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
         assert lit_fetch.load_aliases(lit).get("W1") is None
         assert (lit / "papers" / "W1.json").exists()
+        assert (lit / "briefs" / "W2.json").read_bytes() == kept_bytes  # kept brief untouched
         # retry with a valid duplicate brief succeeds
         good = lit_fetch.new_brief("W1")
         good["agent"] = agent_shell(overview="dup agent")
