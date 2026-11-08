@@ -1327,6 +1327,15 @@ def _read_brief_json(path):
     return brief if isinstance(brief, dict) else None
 
 
+def _read_paper_json(path):
+    """Parsed paper JSON from a path, or None when unreadable or malformed."""
+    try:
+        paper = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+        return None
+    return paper if isinstance(paper, dict) else None
+
+
 def verb_enrich_pending(lit_dir):
     """List briefs awaiting enrichment as JSONL, one object per line:
     {"id", "status", "basis"} for pending and partial; unreadable or malformed
@@ -1543,11 +1552,24 @@ def verb_audit(lit_dir):
     paths = sorted(papers_dir.glob("*.json")) if papers_dir.is_dir() else []
     held = {p.stem for p in paths}
     for p in paths:
-        paper = json.loads(p.read_text(encoding="utf-8"))
+        paper = _read_paper_json(p)
+        if paper is None:
+            print("FAIL {0}: unreadable paper json".format(p.stem))
+            bad += 1
+            continue
         key = fold(paper.get("display_name"))
         dup_of = first.get(key) if key else None
         first.setdefault(key, p.stem)
-        problems = audit_problems(paper, load_brief(lit_dir, p.stem), dup_of, held)
+        bp = brief_path(lit_dir, p.stem)
+        if not bp.exists():
+            brief = None
+        else:
+            brief = _read_brief_json(bp)
+            if brief is None:
+                print("FAIL {0}: unreadable brief json".format(p.stem))
+                bad += 1
+                continue
+        problems = audit_problems(paper, brief, dup_of, held)
         for problem in problems:
             print("FAIL {0}: {1}".format(p.stem, problem))
         bad += bool(problems)

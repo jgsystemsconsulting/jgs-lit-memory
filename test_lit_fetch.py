@@ -2295,6 +2295,47 @@ def test_audit_and_merge_end_to_end():
         edges = {(e["source"], e["target"]) for e in lit_fetch.load_edges(lit)}
         assert edges == {("W2", "W5"), ("W3", "W2")}
 
+def test_audit_survives_corrupt_files():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        # W1: valid paper + default _ready_brief (cites W9, which is not a
+        # paper stem, so W1 also FAILs related_in_corpus W9 is not in corpus).
+        for wid in ("W1", "W2"):
+            rec = lit_fetch.normalize_work(make_payload(wid), seed=True, source="t")
+            lit_fetch.write_record(rec, lit)
+        write_brief_file(lit, "W1", _ready_brief("W1"))
+        # W2: brief present but corrupt.
+        (lit / "briefs" / "W2.json").write_bytes(b"{oops")
+        # W3: paper record corrupt; contributes no problems, no dup-map entry.
+        (lit / "papers" / "W3.json").write_bytes(b"{oops")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit) == 1
+        text = out.getvalue()
+        assert "FAIL W3: unreadable paper json" in text
+        assert "FAIL W2: unreadable brief json" in text
+        assert "audit papers=3 failing=3 inbox=0" in text
+        # Loop completed: W1's problems still reported.
+        assert "FAIL W1: related_in_corpus W9 is not in the corpus" in text
+        # Corrupt paper never enters the duplicate map, so nothing claims
+        # W3's title as a duplicate and W1 prints first (sorted order).
+        assert text.index("FAIL W1:") < text.index("FAIL W2:") < text.index("FAIL W3:")
+        assert "duplicate title of W3" not in text
+
+
+def test_audit_missing_brief_text_unchanged():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        rec = lit_fetch.normalize_work(make_payload("W1"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit) == 1
+        assert "FAIL W1: no brief" in out.getvalue()
+
+
 def _symlink_or_skip(link, target):
     try:
         os.symlink(str(target), str(link), target_is_directory=target.is_dir())
@@ -2721,6 +2762,8 @@ CHECKS = [
     test_merge_skips_corrupt_bystander,
     test_merge_end_to_end_hardened,
     test_merge_keeper_self_link_scrubbed,
+    test_audit_survives_corrupt_files,
+    test_audit_missing_brief_text_unchanged,
 ]
 
 
