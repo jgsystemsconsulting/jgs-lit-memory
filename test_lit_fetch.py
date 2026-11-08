@@ -2365,6 +2365,86 @@ def test_audit_missing_brief_text_unchanged():
         assert "FAIL W1: no brief" in out.getvalue()
 
 
+def test_graph_loaders_wrap_corrupt_json():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        (lit / "graph").mkdir(parents=True)
+        # invalid UTF-8 exercises the read_text leg of the wrap
+        (lit / "graph" / "edges.jsonl").write_bytes(b"\xff\xfe{")
+        try:
+            lit_fetch.load_edges(lit)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "corrupt graph file edges.jsonl" in str(exc)
+        (lit / "graph" / "edges.jsonl").write_text("{oops", encoding="utf-8")
+        try:
+            lit_fetch.load_edges(lit)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "corrupt graph file edges.jsonl" in str(exc)
+        (lit / "graph" / "aliases.json").write_bytes(b"\xff\xfe{")
+        try:
+            lit_fetch.load_aliases(lit)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "corrupt graph file aliases.json" in str(exc)
+        (lit / "graph" / "aliases.json").write_text("{oops", encoding="utf-8")
+        try:
+            lit_fetch.load_aliases(lit)
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            assert "corrupt graph file aliases.json" in str(exc)
+        # OSError: a directory where the file should be. Windows raises
+        # PermissionError, POSIX IsADirectoryError; both must propagate
+        # unwrapped (not rewrapped as RuntimeError).
+        (lit / "graph" / "edges.jsonl").unlink()
+        (lit / "graph" / "edges.jsonl").mkdir()
+        try:
+            lit_fetch.load_edges(lit)
+            raise AssertionError("expected OSError")
+        except OSError:
+            pass
+        (lit / "graph" / "aliases.json").unlink()
+        (lit / "graph" / "aliases.json").mkdir()
+        try:
+            lit_fetch.load_aliases(lit)
+            raise AssertionError("expected OSError")
+        except OSError:
+            pass
+
+
+def test_audit_gate_end_to_end_recovery():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        # W1: valid paper, ready brief whose notes is an int (schema FAIL).
+        rec = lit_fetch.normalize_work(make_payload("W1"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        write_brief_file(lit, "W1", _ready_brief(
+            "W1", notes=5, related_in_corpus=[{"id": "W2", "note": "n"}]))
+        # W2: valid paper, corrupt brief bytes.
+        rec = lit_fetch.normalize_work(make_payload("W2"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        (lit / "briefs" / "W2.json").write_bytes(b"{oops")
+        # W3: corrupt paper bytes.
+        (lit / "papers" / "W3.json").write_bytes(b"{oops")
+        # W4: valid paper, no brief.
+        rec = lit_fetch.normalize_work(make_payload("W4"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit) == 1
+        text = out.getvalue()
+        assert "FAIL W1: agent.notes must be a string" in text
+        assert "FAIL W2: unreadable brief json" in text
+        assert "FAIL W3: unreadable paper json" in text
+        assert "FAIL W4: no brief" in text
+        assert "audit papers=4 failing=4 inbox=0" in text
+        # Loop completed over the whole mixed corpus in sorted order: no
+        # exception escaped, W4's FAIL still reported after W1's.
+        assert text.index("FAIL W1:") < text.index("FAIL W4:")
+
+
 def _symlink_or_skip(link, target):
     try:
         os.symlink(str(target), str(link), target_is_directory=target.is_dir())
@@ -2795,6 +2875,8 @@ CHECKS = [
     test_merge_keeper_self_link_scrubbed,
     test_audit_survives_corrupt_files,
     test_audit_missing_brief_text_unchanged,
+    test_graph_loaders_wrap_corrupt_json,
+    test_audit_gate_end_to_end_recovery,
 ]
 
 

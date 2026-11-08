@@ -685,15 +685,30 @@ def load_edges(lit_dir):
     p = Path(lit_dir) / "graph" / "edges.jsonl"
     if not p.exists():
         return []
-    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError("corrupt graph file edges.jsonl: {0}".format(exc)) from exc
+    # OSError deliberately propagates unwrapped (spec graph-wrap-clean)
+    try:
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("corrupt graph file edges.jsonl: {0}".format(exc)) from exc
 
 
 def load_aliases(lit_dir):
     p = Path(lit_dir) / "graph" / "aliases.json"
     if not p.exists():
         return {}
-    return json.loads(p.read_text(encoding="utf-8"))
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError("corrupt graph file aliases.json: {0}".format(exc)) from exc
+    # OSError deliberately propagates unwrapped (spec graph-wrap-clean)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("corrupt graph file aliases.json: {0}".format(exc)) from exc
 
 
 def save_aliases(lit_dir, aliases):
