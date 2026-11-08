@@ -2438,13 +2438,15 @@ def test_merge_corrupt_brief_no_half_apply():
         _merge_fixture(lit, ("W1", "W2"))
         # case 1: kept brief absent, duplicate brief corrupt
         (lit / "briefs" / "W1.json").write_bytes(b"{corrupt")
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
         assert lit_fetch.load_aliases(lit).get("W1") is None  # alias unsaved
         assert (lit / "papers" / "W1.json").exists()          # paper intact
         # case 2: both briefs present, duplicate corrupt -> abort, not discard
         write_brief_file(lit, "W2", lit_fetch.new_brief("W2"))
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
         assert lit_fetch.load_aliases(lit).get("W1") is None
         assert (lit / "papers" / "W1.json").exists()
@@ -2602,6 +2604,29 @@ def test_merge_end_to_end_hardened():
             assert lit_fetch.verb_audit(lit) == 0
 
 
+def test_merge_keeper_self_link_scrubbed():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2", "W3"))
+        write_brief_file(lit, "W1", _ready_brief("W1", related_in_corpus=[
+            {"id": "W2", "note": "n"}, {"id": "W3", "note": "n"}]))
+        write_brief_file(lit, "W2", _ready_brief("W2", related_in_corpus=[
+            {"id": "W3", "note": "n"}]))
+        write_brief_file(lit, "W3", _ready_brief("W3", related_in_corpus=[
+            {"id": "W2", "note": "n"}]))
+        # W1's brief newer: its agent block wins the remap, so the kept W2
+        # brief inherits related=[W2, W3] -- a self-link the old rewrite
+        # (id == old only) never scrubbed.
+        os.utime(lit / "briefs" / "W1.json", (1000000000, 1000000000))
+        os.utime(lit / "briefs" / "W2.json", (900000000, 900000000))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        merged = json.loads((lit / "briefs" / "W2.json").read_text(encoding="utf-8"))
+        assert merged["agent"]["related_in_corpus"] == [{"id": "W3", "note": "n"}]
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_audit(lit) == 0
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2693,6 +2718,7 @@ CHECKS = [
     test_merge_rewrites_bystander_related_ids,
     test_merge_skips_corrupt_bystander,
     test_merge_end_to_end_hardened,
+    test_merge_keeper_self_link_scrubbed,
 ]
 
 

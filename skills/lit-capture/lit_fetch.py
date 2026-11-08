@@ -762,8 +762,11 @@ def rewrite_related_briefs(lit_dir, old, new):
                         continue  # self-link or duplicate: drop
                     entry = dict(entry, id=new)
                     changed = True  # pure rewrite must also fire the write
+                elif rid == stem:
+                    changed = True
+                    continue  # self-link inherited from the winner's block: drop
                 out.append(entry)
-            if changed or len(out) != len(related):
+            if changed:
                 brief.setdefault("agent", {})["related_in_corpus"] = out
                 atomic_write(brief_path(lit_dir, stem),
                              json.dumps(brief, indent=2, ensure_ascii=False) + "\n")
