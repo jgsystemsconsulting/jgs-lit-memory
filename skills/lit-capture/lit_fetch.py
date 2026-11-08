@@ -1534,8 +1534,11 @@ def audit_problems(paper, brief, dup_of=None, held=None):
         elif held is not None and rid not in held:
             problems.append("related_in_corpus {0} is not in the corpus".format(rid))
     if brief.get("basis") == "abstract":
-        notes = a.get("notes") or ""
-        if paper.get("oa_url") and "fulltext-unavailable:" not in notes:
+        notes = a.get("notes")
+        if notes is not None and not isinstance(notes, str):
+            pass  # validate_brief already appended "agent.notes must be a
+            # string" (AGENT_TEXT_FIELDS); do not duplicate it here
+        elif paper.get("oa_url") and "fulltext-unavailable:" not in (notes or ""):
             problems.append("abstract basis but oa_url present; read the full text, "
                             "or record 'fulltext-unavailable: <what failed>' in notes")
         elif not present_str(notes):

@@ -2266,6 +2266,15 @@ def test_audit_problems():
     assert lit_fetch.audit_problems(paper, selfie) == ["related_in_corpus links to itself"]
 
 
+def test_audit_problems_nonstring_notes():
+    # paper must carry oa_url so the abstract+oa_url branch runs (without it
+    # the in-check is skipped and the assert would be green pre-fix)
+    paper = {"oa_url": "https://example.org/pdf"}
+    brief = _ready_brief("W1", basis="abstract", notes=7)
+    problems = lit_fetch.audit_problems(paper, brief)
+    assert "agent.notes must be a string" in problems
+
+
 def test_audit_and_merge_end_to_end():
     with tempfile.TemporaryDirectory() as tmp:
         lit = pathlib.Path(tmp) / ".lit"
@@ -2749,6 +2758,7 @@ CHECKS = [
     test_index_brief_drain_follows_writes,
     test_paper_id_accepts_local,
     test_audit_problems,
+    test_audit_problems_nonstring_notes,
     test_audit_and_merge_end_to_end,
     test_graph_writes_reject_symlink_escape,
     test_root_file_writes_reject_symlink_escape,
