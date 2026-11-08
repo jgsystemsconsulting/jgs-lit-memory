@@ -32,3 +32,7 @@ jobs:
           test -f .tmp-install-check-gemini/jgs-lit-capture/lit_fetch.py
           test -f .tmp-install-check-gemini/jgs-lit-capture/gemini-extension.json
           test -f .tmp-install-check-gemini/jgs-lit-capture/GEMINI.md
+          python install.py --agent cursor --dest .tmp-install-check-cursor
+          test -f .tmp-install-check-cursor/lit-capture.mdc
+          test -s .tmp-install-check-cursor/lit-capture.mdc
+          grep -q "alwaysApply: false" .tmp-install-check-cursor/lit-capture.mdc
