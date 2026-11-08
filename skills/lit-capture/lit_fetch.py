@@ -822,19 +822,42 @@ def count_inbox(lit_dir):
     return sum(1 for line in p.read_text(encoding="utf-8").splitlines() if line.strip())
 
 
+def brief_inventory(lit_dir):
+    """Sorted briefs/*.json entries as (canonical_id, path, brief_or_None).
+
+    canonical_id resolves the file stem through the alias table; every file
+    appears once, debris included."""
+    aliases = load_aliases(lit_dir)
+    d = Path(lit_dir) / "briefs"
+    if not d.is_dir():
+        return []
+    entries = []
+    for p in sorted(d.glob("*.json")):
+        entries.append((resolve_alias(p.stem, aliases), p, _read_brief_json(p)))
+    return entries
+
+
+def canonical_entries(inventory):
+    """Inventory deduped by canonical id; first entry in sorted order wins."""
+    seen = set()
+    out = []
+    for cid, path, brief in inventory:
+        if cid in seen:
+            continue
+        seen.add(cid)
+        out.append((cid, path, brief))
+    return out
+
+
 def count_briefs(lit_dir):
-    """(total, pending, partial) from the stored status field.
+    """Alias-resolved, canonical-deduped brief counts: (total, pending, partial).
 
     Missing briefs/ is (0, 0, 0) and does not create the directory. Flat
     *.json glob. Unreadable, non-dict, and any other status stay in total
-    only. Does not resolve aliases."""
-    d = briefs_dir(lit_dir)
-    if not d.is_dir():
-        return (0, 0, 0)
-    total, pending, partial = 0, 0, 0
-    for path in d.glob("*.json"):
+    only."""
+    total = pending = partial = 0
+    for _cid, _p, brief in canonical_entries(brief_inventory(lit_dir)):
         total += 1
-        brief = _read_brief_json(path)
         status = brief.get("status") if brief else None
         if status == "pending":
             pending += 1
@@ -1352,28 +1375,25 @@ def _read_paper_json(path):
 
 
 def verb_enrich_pending(lit_dir):
-    """List briefs awaiting enrichment as JSONL, one object per line:
+    """List briefs awaiting enrichment as JSONL, one object per canonical id
+    (alias-resolved, deduped):
     {"id", "status", "basis"} for pending and partial; unreadable or malformed
-    files print {"id", "status": "invalid", "basis": null} (list label only).
-    ready and stale rows are skipped. Read-only; empty corpus exits 0."""
-    d = briefs_dir(lit_dir)
-    if not d.is_dir():
-        return 0
-    aliases = load_aliases(lit_dir)
-    for p in sorted(d.glob("*.json")):
-        wid = resolve_alias(p.stem, aliases)
-        brief = _read_brief_json(p)
+    representative files print {"id", "status": "invalid", "basis": null}
+    (list label only). ready and stale rows are skipped. Read-only; empty
+    corpus exits 0."""
+    for cid, _p, brief in canonical_entries(brief_inventory(lit_dir)):
         status = brief.get("status") if brief else None
         if status in ("pending", "partial"):
-            print(json.dumps({"id": wid, "status": status,
+            print(json.dumps({"id": cid, "status": status,
                               "basis": brief.get("basis")}))
         elif status not in BRIEF_STATUS:
-            print(json.dumps({"id": wid, "status": "invalid", "basis": None}))
+            print(json.dumps({"id": cid, "status": "invalid", "basis": None}))
     return 0
 
 
 def verb_brief_status(lit_dir, wid):
-    """Brief counts by status and basis; with a W-id, print that brief's JSON.
+    """Brief counts by status and basis over the alias-resolved,
+    canonical-deduped listing; with a W-id, print that brief's JSON.
     Read-only."""
     aliases = load_aliases(lit_dir)
     if wid and wid != "all":
@@ -1384,20 +1404,17 @@ def verb_brief_status(lit_dir, wid):
             return 1
         print(json.dumps(brief, indent=2, ensure_ascii=False))
         return 0
-    d = briefs_dir(lit_dir)
     status_counts, basis_counts, total = {}, {}, 0
-    if d.is_dir():
-        for p in sorted(d.glob("*.json")):
-            total += 1
-            brief = _read_brief_json(p)
-            status = brief.get("status") if brief else None
-            basis = brief.get("basis") if brief else None
-            if status not in BRIEF_STATUS:
-                status = "invalid"
-            if basis not in BRIEF_BASIS:
-                basis = "invalid"
-            status_counts[status] = status_counts.get(status, 0) + 1
-            basis_counts[basis] = basis_counts.get(basis, 0) + 1
+    for _cid, _p, brief in canonical_entries(brief_inventory(lit_dir)):
+        total += 1
+        status = brief.get("status") if brief else None
+        basis = brief.get("basis") if brief else None
+        if status not in BRIEF_STATUS:
+            status = "invalid"
+        if basis not in BRIEF_BASIS:
+            basis = "invalid"
+        status_counts[status] = status_counts.get(status, 0) + 1
+        basis_counts[basis] = basis_counts.get(basis, 0) + 1
     print("briefs=" + str(total))
     for key in BRIEF_STATUS + ("invalid",):
         print("status {0}={1}".format(key, status_counts.get(key, 0)))

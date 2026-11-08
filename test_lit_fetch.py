@@ -773,6 +773,105 @@ def test_brief_check_id_stem_mismatch():
         assert "OK W1" in out.getvalue()
 
 
+def test_aliased_listing_agreement():
+    """Threat-row 1 mitigation: count_briefs, regenerate_index, verb_status,
+    and verb_enrich_pending agree on the alias-resolved canonical-deduped
+    brief listing; verb_brief_check all-mode keeps checking every file."""
+    # W4-agreement case: aliases {W4: "W1"}; W1.json pending; W4.json pending
+    # orphan. Canonical dedupe collapses both files onto the one brief W1.
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        write_brief_file(lit, "W1", lit_fetch.new_brief("W1"))
+        write_brief_file(lit, "W4", lit_fetch.new_brief("W4"))
+        lit_fetch.save_aliases(lit, {"W4": "W1"})
+        assert lit_fetch.count_briefs(lit) == (1, 1, 0)
+        lit_fetch.regenerate_index(lit)
+        index = (lit / "SKILL.md").read_text(encoding="utf-8")
+        assert "| briefs | 1 |" in index
+        assert "| briefs pending | 1 |" in index
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_brief_status(lit, "all") == 0
+        text = out.getvalue()
+        assert "briefs=1" in text
+        assert "status pending=1" in text
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_enrich_pending(lit) == 0
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [(r["id"], r["status"]) for r in rows] == [("W1", "pending")]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_brief_check(lit, "all") == 0
+        assert out.getvalue().count("OK ") == 2   # both files still checked
+
+    # Tie-break case: aliases {W0: "W1"}; W0.json pending; W1.json partial.
+    # Sorted-first W0.json wins the first-wins tie-break: its PENDING content
+    # is the kept representative, NOT W1.json's partial.
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        write_brief_file(lit, "W0", lit_fetch.new_brief("W0"))
+        partial = lit_fetch.new_brief("W1")
+        partial["status"] = "partial"
+        partial["agent"] = agent_shell(overview="o")
+        write_brief_file(lit, "W1", partial)
+        lit_fetch.save_aliases(lit, {"W0": "W1"})
+        assert lit_fetch.count_briefs(lit) == (1, 1, 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_enrich_pending(lit) == 0
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [(r["id"], r["status"]) for r in rows] == [("W1", "pending")]
+
+    # Unreadable-orphan case: corrupt W4 orphan beside a valid W1 brief under
+    # {W4: "W1"}; enrich emits only the W1 row (the orphan's invalid row is
+    # gone; documented); brief-check all FAILs the corrupt W4 file.
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        write_brief_file(lit, "W1", lit_fetch.new_brief("W1"))
+        (lit / "briefs" / "W4.json").write_text("{corrupt", encoding="utf-8")
+        lit_fetch.save_aliases(lit, {"W4": "W1"})
+        assert lit_fetch.count_briefs(lit) == (1, 1, 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_enrich_pending(lit) == 0
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert [(r["id"], r["status"]) for r in rows] == [("W1", "pending")]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_brief_check(lit, "all") == 1
+        text = out.getvalue()
+        assert "OK W1" in text
+        assert "FAIL W1: unreadable" in text
+
+    # Corrupt-first mask case: corrupt W0 + valid W1 brief under
+    # {W0: "W1"}. Sorted-first corrupt entry becomes the representative:
+    # counts land in the invalid bucket (total only), enrich emits the
+    # invalid row, and the valid W1 row is masked (documented mask).
+    # brief-check all still validates the real W1 file.
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        write_brief_file(lit, "W1", lit_fetch.new_brief("W1"))
+        (lit / "briefs" / "W0.json").write_text("{corrupt", encoding="utf-8")
+        lit_fetch.save_aliases(lit, {"W0": "W1"})
+        assert lit_fetch.count_briefs(lit) == (1, 0, 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_enrich_pending(lit) == 0
+        rows = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert rows == [{"id": "W1", "status": "invalid", "basis": None}]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_brief_check(lit, "all") == 1
+        text = out.getvalue()
+        assert "OK W1" in text
+        assert "FAIL W1: unreadable" in text
+
+
 def test_brief_cli_verbs_main():
     with tempfile.TemporaryDirectory() as tmp:
         lit = pathlib.Path(tmp) / ".lit"
@@ -2841,6 +2940,7 @@ CHECKS = [
     test_brief_status_counts_and_detail,
     test_brief_check_ok_and_invalid,
     test_brief_check_id_stem_mismatch,
+    test_aliased_listing_agreement,
     test_brief_cli_verbs_main,
     test_brief_write_happy_and_derived_fields,
     test_brief_write_preserves_human,
