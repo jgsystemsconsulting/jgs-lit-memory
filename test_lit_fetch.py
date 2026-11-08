@@ -2538,6 +2538,70 @@ def test_merge_skips_corrupt_bystander():
         assert w4["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
 
 
+def test_merge_end_to_end_hardened():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2", "W3", "W4"))
+        # kept W2 cites W1 (self-link case) plus W3 so its related list never
+        # empties; W1's brief is corrupt-free but older, so the kept agent
+        # block wins while W1's non-conflicting human notes survive.
+        write_brief_file(lit, "W2", _ready_brief("W2", related_in_corpus=[
+            {"id": "W1", "note": "n"}, {"id": "W3", "note": "n"}]))
+        write_brief_file(lit, "W3", _ready_brief("W3", related_in_corpus=[
+            {"id": "W1", "note": "n"}]))
+        write_brief_file(lit, "W4", _ready_brief("W4", related_in_corpus=[
+            {"id": "W1", "note": "n"}, {"id": "W2", "note": "n"}]))
+        dup = lit_fetch.new_brief("W1")
+        dup["human"]["overview"] = "dup human overview"
+        dup["human"]["why_it_matters"] = "dup human why"
+        write_brief_file(lit, "W1", dup)
+        kept = json.loads((lit / "briefs" / "W2.json").read_text(encoding="utf-8"))
+        kept["human"]["overview"] = "kept human overview"
+        kept["human"]["limits"] = "kept human limits"
+        write_brief_file(lit, "W2", kept)
+        os.utime(lit / "briefs" / "W1.json", (900000000, 900000000))
+        os.utime(lit / "briefs" / "W2.json", (1000000000, 1000000000))
+        lit_fetch.write_edges(lit, [{"source": "W1", "target": "W5"},
+                                    {"source": "W3", "target": "W1"},
+                                    {"source": "W4", "target": "W2"}])
+        lit_fetch.save_aliases(lit, {"W2": "W1"})
+        alias_p = lit / "graph" / "aliases.json"
+        before = {p: p.read_bytes() for p in
+                  [alias_p] + sorted((lit / "papers").glob("*.json"))
+                  + sorted((lit / "briefs").glob("*.json"))}
+        # attempt 1: reverse alias cycle -> refused, nothing written
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
+        assert "alias cycle" in err.getvalue()
+        for p, b in before.items():
+            assert p.read_bytes() == b, p.name
+        # attempt 2: cycle cleared -> full fold applies cleanly
+        lit_fetch.save_aliases(lit, {})
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        assert lit_fetch.load_aliases(lit) == {"W1": "W2"}
+        assert not (lit / "papers" / "W1.json").exists()
+        assert not (lit / "briefs" / "W1.json").exists()
+        assert (lit / "papers" / "W2.json").exists()
+        merged = json.loads((lit / "briefs" / "W2.json").read_text(encoding="utf-8"))
+        assert merged["id"] == "W2"
+        assert merged["agent"]["overview"] == "o"                      # newer agent wins
+        assert merged["human"]["overview"] == "kept human overview"    # conflict keeps newer
+        assert merged["human"]["limits"] == "kept human limits"        # kept-only note survives
+        assert merged["human"]["why_it_matters"] == "dup human why"    # dup-only note survives
+        assert merged["agent"]["related_in_corpus"] == [{"id": "W3", "note": "n"}]
+        w3 = json.loads((lit / "briefs" / "W3.json").read_text(encoding="utf-8"))
+        w4 = json.loads((lit / "briefs" / "W4.json").read_text(encoding="utf-8"))
+        assert w3["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
+        assert w4["agent"]["related_in_corpus"] == [{"id": "W2", "note": "n"}]
+        edges = {(e["source"], e["target"]) for e in lit_fetch.load_edges(lit)}
+        assert edges == {("W2", "W5"), ("W3", "W2"), ("W4", "W2")}
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_audit(lit) == 0
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2628,6 +2692,7 @@ CHECKS = [
     test_merge_rejects_reverse_alias_cycle,
     test_merge_rewrites_bystander_related_ids,
     test_merge_skips_corrupt_bystander,
+    test_merge_end_to_end_hardened,
 ]
 
 

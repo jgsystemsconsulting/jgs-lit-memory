@@ -13,7 +13,10 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
   passes only when no open-access copy exists and the notes say why. Duplicate
   titles and a non-empty inbox fail the gate.
 - `--merge <W-old> --into <W-kept>` folds a duplicate version into one record
-  and repoints edges. The kept record's brief always wins.
+  and repoints edges. Briefs mtime-merge on fold: the newer file's agent
+  block wins, non-empty human notes from both sides survive except where
+  they conflict (an exact conflict keeps the newer file's value), and
+  bystander `related_in_corpus` links are repointed to the kept id.
 - `--audit` also fails related-paper links that point at the paper itself
   or at a record not in the corpus.
 - A listed open-access copy that fails to download passes the gate when the
