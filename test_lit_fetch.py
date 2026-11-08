@@ -2459,6 +2459,43 @@ def test_merge_corrupt_brief_no_half_apply():
         assert not (lit / "briefs" / "W1.json").exists()
 
 
+def test_merge_error_messages_split():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W2",))
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            assert lit_fetch.verb_merge(lit, "W2", "W2") == 1
+        assert "--merge and --into must name different papers" in err.getvalue()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            assert lit_fetch.verb_merge(lit, "W2", "W404") == 1
+        assert "no paper record for W404" in err.getvalue()
+
+
+def test_merge_rejects_reverse_alias_cycle():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2"))
+        write_brief_file(lit, "W1", lit_fetch.new_brief("W1"))
+        write_brief_file(lit, "W2", lit_fetch.new_brief("W2"))
+        lit_fetch.save_aliases(lit, {"W2": "W1"})
+        b1 = (lit / "briefs" / "W1.json").read_bytes()
+        b2 = (lit / "briefs" / "W2.json").read_bytes()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(err):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
+        assert "alias cycle" in err.getvalue()
+        assert lit_fetch.load_aliases(lit) == {"W2": "W1"}
+        assert (lit / "papers" / "W1.json").exists()
+        assert (lit / "papers" / "W2.json").exists()
+        assert (lit / "briefs" / "W1.json").read_bytes() == b1  # untouched
+        assert (lit / "briefs" / "W2.json").read_bytes() == b2  # untouched
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2545,6 +2582,8 @@ CHECKS = [
     test_poisoned_corpus_writes_stay_confined,
     test_merge_preserves_human_blocks_when_both_briefs_exist,
     test_merge_corrupt_brief_no_half_apply,
+    test_merge_error_messages_split,
+    test_merge_rejects_reverse_alias_cycle,
 ]
 
 

@@ -1525,12 +1525,23 @@ def verb_merge(lit_dir, raw_old, raw_new):
     old, new = bare_wid(raw_old), bare_wid(raw_new)
     old_p = paper_path(lit_dir, old, PAPER_ID_RE)
     new_p = paper_path(lit_dir, new, PAPER_ID_RE)
-    if old == new or not new_p.exists():
-        print("error: --into must name a different paper in the corpus",
+    if old == new:
+        print("error: --merge and --into must name different papers",
+              file=sys.stderr)
+        return 1
+    if not new_p.exists():
+        print("error: no paper record for {0} (--into)".format(new),
               file=sys.stderr)
         return 1
     if not old_p.exists():
         print("error: no paper record for {0}".format(old), file=sys.stderr)
+        return 1
+    aliases = load_aliases(lit_dir)
+    # Refuse a reverse cycle before ANY write: remap_brief writes and
+    # unlinks, so a post-remap guard would leave merged briefs behind.
+    if resolve_alias(new, aliases) == old:
+        print("error: alias cycle: {0} already resolves to {1}".format(new, old),
+              file=sys.stderr)
         return 1
     # Merge briefs BEFORE saving the alias so a corrupt duplicate brief
     # aborts with no half-applied merge: papers intact, alias unsaved.
@@ -1540,7 +1551,6 @@ def verb_merge(lit_dir, raw_old, raw_new):
         print("error: brief-remap failed: {0}".format(
             str(exc) or exc.__class__.__name__), file=sys.stderr)
         return 1
-    aliases = load_aliases(lit_dir)
     aliases[old] = new
     save_aliases(lit_dir, aliases)
     old_p.unlink()
