@@ -1532,15 +1532,17 @@ def verb_merge(lit_dir, raw_old, raw_new):
     if not old_p.exists():
         print("error: no paper record for {0}".format(old), file=sys.stderr)
         return 1
+    # Merge briefs BEFORE saving the alias so a corrupt duplicate brief
+    # aborts with no half-applied merge: papers intact, alias unsaved.
+    try:
+        remap_brief(lit_dir, old, new)
+    except Exception as exc:
+        print("error: brief-remap failed: {0}".format(
+            str(exc) or exc.__class__.__name__), file=sys.stderr)
+        return 1
     aliases = load_aliases(lit_dir)
     aliases[old] = new
     save_aliases(lit_dir, aliases)
-    # The kept record's brief describes the kept work; the duplicate's brief
-    # may describe another edition, so it never wins on mtime here.
-    if brief_path(lit_dir, new).exists():
-        brief_path(lit_dir, old).unlink(missing_ok=True)
-    else:
-        remap_brief(lit_dir, old, new)
     old_p.unlink()
     write_edges(lit_dir, [])
     regenerate_index(lit_dir)

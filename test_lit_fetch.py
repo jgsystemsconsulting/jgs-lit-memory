@@ -2398,6 +2398,67 @@ def test_poisoned_corpus_writes_stay_confined():
         assert list(outside.iterdir()) == []
 
 
+def _merge_fixture(lit, wids):
+    """Two-paper corpus (papers only, no briefs) for merge tests."""
+    lit_fetch.ensure_corpus(lit)
+    for wid in wids:
+        rec = lit_fetch.normalize_work(make_payload(wid), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+
+
+def test_merge_preserves_human_blocks_when_both_briefs_exist():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2"))
+        kept = lit_fetch.new_brief("W2")
+        kept["agent"] = agent_shell(overview="kept agent")
+        kept["human"]["overview"] = "kept notes"
+        write_brief_file(lit, "W2", kept)
+        dup = lit_fetch.new_brief("W1")
+        dup["agent"] = agent_shell(overview="dup agent")
+        dup["human"]["overview"] = "dup notes"
+        write_brief_file(lit, "W1", dup)
+        # force the duplicate's file newer so its agent block wins
+        os.utime(lit / "briefs" / "W1.json", (1000000000, 1000000000))
+        os.utime(lit / "briefs" / "W2.json", (900000000, 900000000))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        merged = json.loads((lit / "briefs" / "W2.json").read_text(encoding="utf-8"))
+        assert merged["agent"]["overview"] == "dup agent"   # newer file wins
+        assert merged["human"]["overview"] == "dup notes"   # conflict keeps newer
+        assert not (lit / "briefs" / "W1.json").exists()
+        assert not (lit / "papers" / "W1.json").exists()
+        assert (lit / "papers" / "W2.json").exists()
+        assert lit_fetch.load_aliases(lit)["W1"] == "W2"
+
+
+def test_merge_corrupt_brief_no_half_apply():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _merge_fixture(lit, ("W1", "W2"))
+        # case 1: kept brief absent, duplicate brief corrupt
+        (lit / "briefs" / "W1.json").write_bytes(b"{corrupt")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
+        assert lit_fetch.load_aliases(lit).get("W1") is None  # alias unsaved
+        assert (lit / "papers" / "W1.json").exists()          # paper intact
+        # case 2: both briefs present, duplicate corrupt -> abort, not discard
+        write_brief_file(lit, "W2", lit_fetch.new_brief("W2"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 1
+        assert lit_fetch.load_aliases(lit).get("W1") is None
+        assert (lit / "papers" / "W1.json").exists()
+        # retry with a valid duplicate brief succeeds
+        good = lit_fetch.new_brief("W1")
+        good["agent"] = agent_shell(overview="dup agent")
+        write_brief_file(lit, "W1", good)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_merge(lit, "W1", "W2") == 0
+        assert lit_fetch.load_aliases(lit)["W1"] == "W2"
+        assert not (lit / "papers" / "W1.json").exists()
+        assert not (lit / "briefs" / "W1.json").exists()
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2482,6 +2543,8 @@ CHECKS = [
     test_root_file_writes_reject_symlink_escape,
     test_ensure_corpus_rejects_symlinked_subdir,
     test_poisoned_corpus_writes_stay_confined,
+    test_merge_preserves_human_blocks_when_both_briefs_exist,
+    test_merge_corrupt_brief_no_half_apply,
 ]
 
 
