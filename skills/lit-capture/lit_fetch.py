@@ -620,7 +620,7 @@ def atomic_write(path, text):
 def ensure_corpus(lit_dir):
     """Create the corpus directory tree on first use in a fresh --dir."""
     for sub in ("papers", "briefs", "graph", "findings"):
-        (Path(lit_dir) / sub).mkdir(parents=True, exist_ok=True)
+        confined_path(lit_dir, sub).mkdir(parents=True, exist_ok=True)
 
 
 class Run:

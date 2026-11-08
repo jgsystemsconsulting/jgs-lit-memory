@@ -2348,6 +2348,22 @@ def test_root_file_writes_reject_symlink_escape():
             pass
         assert list(outside.iterdir()) == []
 
+def test_ensure_corpus_rejects_symlinked_subdir():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        lit = root / ".lit"
+        outside = root / "outside"
+        outside.mkdir()
+        lit.mkdir()
+        if not _symlink_or_skip(lit / "graph", outside):
+            return  # platform skip
+        try:
+            lit_fetch.ensure_corpus(lit)
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError:
+            pass
+        assert list(outside.iterdir()) == []
+
 
 CHECKS = [
     test_fold,
@@ -2431,6 +2447,7 @@ CHECKS = [
     test_audit_and_merge_end_to_end,
     test_graph_writes_reject_symlink_escape,
     test_root_file_writes_reject_symlink_escape,
+    test_ensure_corpus_rejects_symlinked_subdir,
 ]
 
 
