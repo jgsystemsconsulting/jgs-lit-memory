@@ -799,7 +799,7 @@ def regenerate_index(lit_dir):
                         len(boundary_nodes(lit_dir)), count_inbox(lit_dir),
                         briefs, briefs_pending, briefs_partial,
                         now_iso())
-    atomic_write(Path(lit_dir) / "SKILL.md", text)
+    atomic_write(confined_path(lit_dir, "SKILL.md"), text)
 
 
 # ---------------------------------------------------------------------------
@@ -1206,7 +1206,7 @@ def verb_inbox(lit_dir, api_key, run):
             entry["last_error"] = reason
             run.fail(entry.get("ref", "?"), reason)
             remaining.append(entry)
-    atomic_write(Path(lit_dir) / "inbox.jsonl",
+    atomic_write(confined_path(lit_dir, "inbox.jsonl"),
                  "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in remaining))
     if run.written:
         regenerate_index(lit_dir)

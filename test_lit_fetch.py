@@ -2326,6 +2326,29 @@ def test_graph_writes_reject_symlink_escape():
         assert list(outside.iterdir()) == []  # nothing landed outside
 
 
+def test_root_file_writes_reject_symlink_escape():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        lit = root / ".lit"
+        outside = root / "outside"
+        outside.mkdir()
+        lit.mkdir()
+        for name in ("SKILL.md", "inbox.jsonl"):
+            if not _symlink_or_skip(lit / name, outside / name):
+                return  # platform skip
+        try:
+            lit_fetch.regenerate_index(lit)
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError:
+            pass
+        try:
+            lit_fetch.verb_inbox(lit, None, lit_fetch.Run())
+            raise AssertionError("expected IdentityError")
+        except lit_fetch.IdentityError:
+            pass
+        assert list(outside.iterdir()) == []
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -2407,6 +2430,7 @@ CHECKS = [
     test_audit_problems,
     test_audit_and_merge_end_to_end,
     test_graph_writes_reject_symlink_escape,
+    test_root_file_writes_reject_symlink_escape,
 ]
 
 
