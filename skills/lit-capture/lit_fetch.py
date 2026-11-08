@@ -1452,7 +1452,6 @@ def verb_brief_check(lit_dir, wid):
     """Validate one brief (--brief-check W...) or every brief under briefs/.
     Returns 1 when any brief is invalid."""
     aliases = load_aliases(lit_dir)
-    d = briefs_dir(lit_dir)
     if wid and wid != "all":
         canonical = resolve_alias(bare_wid(wid), aliases)
         # OpenAlex W-ids are uppercase; LOCAL-* keep original case
@@ -1464,10 +1463,9 @@ def verb_brief_check(lit_dir, wid):
             return 1
         return 0 if _check_brief_file(p, canonical) else 1
     ok = True
-    if d.is_dir():
-        for p in sorted(d.glob("*.json")):
-            if not _check_brief_file(p, resolve_alias(p.stem, aliases)):
-                ok = False
+    for cid, p, _brief in brief_inventory(lit_dir):
+        if not _check_brief_file(p, cid):
+            ok = False
     return 0 if ok else 1
 
 
