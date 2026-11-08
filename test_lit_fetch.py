@@ -941,7 +941,27 @@ def test_brief_restub_keeps_human_and_stamp():
         assert brief["paper_captured_at"] == "2026-09-16T00:00:00Z"
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            assert lit_fetch.verb_brief_restub(lit, "W2") == 1   # no brief
+            assert lit_fetch.verb_brief_restub(lit, "W2") == 1   # no paper, no brief
+        assert "error: no paper record for W2 (--brief-restub)" in err.getvalue()
+        assert not (lit / "briefs" / "W2.json").exists()
+
+
+def test_brief_restub_creates_missing_stub():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        rec = lit_fetch.normalize_work(make_payload("W2"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_brief_restub(lit, "W2") == 0
+        assert "brief stubbed: W2" in out.getvalue()
+        brief = lit_fetch.load_brief(lit, "W2")
+        assert brief["status"] == "pending" and brief["basis"] == "none"
+        assert brief["human"] == lit_fetch.empty_human_block()
+        index = (lit / "SKILL.md").read_text(encoding="utf-8")
+        assert "| briefs | 1 |" in index
+        assert "| briefs pending | 1 |" in index
 
 
 def test_brief_write_cli_flags():
@@ -2747,6 +2767,7 @@ CHECKS = [
     test_brief_write_rejections_leave_file_untouched,
     test_brief_write_status_levels,
     test_brief_restub_keeps_human_and_stamp,
+    test_brief_restub_creates_missing_stub,
     test_brief_write_cli_flags,
     test_checked_id_and_confined_path,
     test_write_record_rejects_escape,

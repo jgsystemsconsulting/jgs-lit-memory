@@ -1631,8 +1631,14 @@ def verb_brief_restub(lit_dir, raw_id):
     wid = resolve_alias(bare_wid(raw_id), aliases)
     existing = load_brief(lit_dir, wid)
     if existing is None:
-        print("error: no brief for {0}".format(wid), file=sys.stderr)
-        return 1
+        if not paper_path(lit_dir, wid, PAPER_ID_RE).exists():
+            print("error: no paper record for {0} (--brief-restub)".format(wid),
+                  file=sys.stderr)
+            return 1
+        ensure_brief_stub(lit_dir, wid)
+        regenerate_index(lit_dir)
+        print("brief stubbed: {0}".format(wid))
+        return 0
     brief = new_brief(wid, existing.get("paper_captured_at"))
     brief["human"] = existing.get("human") or empty_human_block()
     atomic_write(brief_path(lit_dir, wid),
