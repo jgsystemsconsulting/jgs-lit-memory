@@ -2544,6 +2544,86 @@ def test_audit_gate_end_to_end_recovery():
         assert text.index("FAIL W1:") < text.index("FAIL W4:")
 
 
+def test_audit_survives_type_confused_briefs():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        # W1: valid paper, brief whose agent is a string (type confusion).
+        rec = lit_fetch.normalize_work(make_payload("W1"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        brief = _ready_brief("W1")
+        brief["agent"] = "oops"
+        write_brief_file(lit, "W1", brief)
+        # W2: agent.claims and related_in_corpus are truthy non-iterables.
+        rec = lit_fetch.normalize_work(make_payload("W2"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        brief2 = _ready_brief("W2")
+        brief2["agent"]["claims"] = 5
+        brief2["agent"]["related_in_corpus"] = True
+        write_brief_file(lit, "W2", brief2)
+        # W3: hand-copied paper file with a non-W-id stem.
+        (lit / "papers" / "W1 (1).json").write_text("{}", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit) == 1
+        text = out.getvalue()
+        assert "FAIL W1 (1): not a valid paper id" in text
+        assert "FAIL W1: agent must be an object" in text
+        assert "FAIL W2:" in text
+        # Loop completed over the whole mixed corpus: no exception escaped.
+        assert "audit papers=3 failing=3 inbox=0" in text
+        assert text.index("FAIL W1:") < text.index("FAIL W2:")
+
+
+def test_atomic_write_refuses_tmp_symlink_escape():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        lit = root / ".lit"
+        outside = root / "outside"
+        lit.mkdir()
+        outside.mkdir()
+        target = lit / "SKILL.md"
+        # poison: planted .tmp sibling symlink aims outside the corpus
+        if not _symlink_or_skip(lit / "SKILL.md.tmp", outside / "victim.md"):
+            return  # platform skip
+        (outside / "victim.md").write_text("original", encoding="utf-8")
+        lit_fetch.atomic_write(target, "replacement")
+        assert (outside / "victim.md").read_text(encoding="utf-8") == "original"
+        assert target.read_text(encoding="utf-8") == "replacement"
+
+
+def test_fold_keeps_nonascii_letters_distinct():
+    assert lit_fetch.fold("μ-opioid receptor") != lit_fetch.fold("δ-opioid receptor")
+    assert lit_fetch.fold("Café Study") == lit_fetch.fold("cafe study")
+    assert lit_fetch.fold("Μ-Opioid Receptor") == lit_fetch.fold("μ-opioid receptor")
+    assert lit_fetch.fold("データ分析") != lit_fetch.fold("統計分析")
+
+
+def test_verify_title_rejects_nonascii_fold_twin():
+    # Pre-fix, both titles folded to "opioid receptor" and the delta twin
+    # verified as the single match for the mu query: wrong-paper auto-write.
+    twin = make_payload("W9900000001")
+    twin["display_name"] = "δ-Opioid Receptor Studies"
+    assert lit_fetch.verify_title("μ-opioid receptor studies", [twin], None, None) is None
+
+
+def test_corpus_keys_skips_corrupt_and_idless_papers():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        rec = lit_fetch.normalize_work(make_payload("W1"), seed=True, source="t")
+        lit_fetch.write_record(rec, lit)
+        (lit / "papers" / "W2.json").write_bytes(b"{oops")  # corrupt bytes
+        (lit / "papers" / "W3.json").write_text("[]", encoding="utf-8")  # not an object
+        (lit / "papers" / "W4.json").write_text('{"doi": "10.1/x"}',
+                                                encoding="utf-8")  # no id
+        keys = lit_fetch.corpus_keys(lit / "papers")
+        assert any(k.startswith("wid:W1") for k in keys)
+        assert not any(k.startswith("wid:W2") for k in keys)
+        assert not any(k.startswith("wid:W3") for k in keys)
+        assert not any(k.startswith("wid:W4") for k in keys)
+
+
 def _symlink_or_skip(link, target):
     try:
         os.symlink(str(target), str(link), target_is_directory=target.is_dir())
@@ -2977,6 +3057,11 @@ CHECKS = [
     test_audit_missing_brief_text_unchanged,
     test_graph_loaders_wrap_corrupt_json,
     test_audit_gate_end_to_end_recovery,
+    test_audit_survives_type_confused_briefs,
+    test_atomic_write_refuses_tmp_symlink_escape,
+    test_fold_keeps_nonascii_letters_distinct,
+    test_verify_title_rejects_nonascii_fold_twin,
+    test_corpus_keys_skips_corrupt_and_idless_papers,
 ]
 
 

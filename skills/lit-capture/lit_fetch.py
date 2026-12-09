@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,10 +44,21 @@ def bare_doi(value):
 
 
 def fold(title):
-    """Lowercase, turn punctuation into spaces, collapse whitespace."""
+    """Case-insensitive comparison key: casefold, strip accents, keep
+    Unicode letters and digits, collapse separators to single spaces.
+
+    The old [0-9a-z] filter deleted every non-ASCII character, so distinct
+    titles with Greek letters or CJK collided; keeping Unicode alphanumerics
+    keeps distinct titles distinct while accented forms still match their
+    bare forms ("Café" == "cafe").
+    """
     if not title:
         return ""
-    return re.sub(r"\s+", " ", re.sub(r"[^0-9a-z\s]", " ", str(title).lower())).strip()
+    text = unicodedata.normalize("NFKD", str(title))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.casefold()
+    text = "".join(ch if ch.isalnum() else " " for ch in text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def reconstruct_abstract(inv_idx):
@@ -221,7 +233,11 @@ def corpus_keys(papers_dir):
     and folded display_names of existing records."""
     keys = set()
     for path in sorted(Path(papers_dir).glob("*.json")):
-        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec = _read_paper_json(path)
+        if not rec or not rec.get("id"):
+            # Corrupt or id-less record: skipped for dedupe so --inbox keeps
+            # working; --audit names the culprit file.
+            continue
         keys.add("wid:" + rec["id"])
         if rec.get("doi"):
             keys.add("doi:" + rec["doi"])
@@ -613,6 +629,10 @@ def atomic_write(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
+    if tmp.is_symlink():
+        # A planted <name>.tmp symlink would aim write_text outside the
+        # corpus; unlink so the write lands on a fresh regular file.
+        tmp.unlink()
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
@@ -1514,7 +1534,11 @@ def verb_brief_write(lit_dir, raw_id, payload_path, human_flag):
     except BriefValidationError as exc:
         print("error: {0}".format(exc), file=sys.stderr)
         return 1
-    paper = json.loads(paper_p.read_text(encoding="utf-8"))
+    paper = _read_paper_json(paper_p)
+    if paper is None:
+        print("error: cannot read paper record {0}".format(paper_p.name),
+              file=sys.stderr)
+        return 1
     brief = {"id": wid,
              "schema_version": BRIEF_SCHEMA_VERSION,
              "status": derive_status(agent, ids),
@@ -1548,16 +1572,26 @@ def audit_problems(paper, brief, dup_of=None, held=None):
     problems = list(validate_brief(brief))
     if brief.get("status") != "ready":
         problems.append("status {0}, not ready".format(brief.get("status")))
-    a = brief.get("agent") or {}
-    claims = [c for c in a.get("claims") or []
+    a = brief.get("agent")
+    if not isinstance(a, dict):
+        # validate_brief already appended the agent-type problem; audit reads
+        # on with an empty agent instead of raising on type confusion.
+        a = {}
+    claims_list = a.get("claims")
+    if not isinstance(claims_list, list):
+        claims_list = []
+    claims = [c for c in claims_list
               if isinstance(c, dict) and present_str(c.get("text"))]
     if len(claims) < AUDIT_MIN_CLAIMS:
         problems.append("{0} claims, need {1}".format(len(claims), AUDIT_MIN_CLAIMS))
     if not a.get("open_questions"):
         problems.append("no open_questions")
-    if not a.get("related_in_corpus"):
+    related = a.get("related_in_corpus")
+    if not isinstance(related, list):
+        related = []
+    if not related:
         problems.append("no related_in_corpus")
-    for r in a.get("related_in_corpus") or []:
+    for r in related:
         rid = r.get("id") if isinstance(r, dict) else None
         if rid == brief.get("id"):
             problems.append("related_in_corpus links to itself")
@@ -1593,7 +1627,14 @@ def verb_audit(lit_dir):
         key = fold(paper.get("display_name"))
         dup_of = first.get(key) if key else None
         first.setdefault(key, p.stem)
-        bp = brief_path(lit_dir, p.stem)
+        try:
+            bp = brief_path(lit_dir, p.stem)
+        except IdentityError:
+            # Hand-copied file such as "W1 (1).json": name the culprit and
+            # keep auditing the rest instead of dying at checked_id.
+            print("FAIL {0}: not a valid paper id".format(p.stem))
+            bad += 1
+            continue
         if not bp.exists():
             brief = None
         else:
