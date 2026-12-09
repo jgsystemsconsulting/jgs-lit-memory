@@ -21,6 +21,10 @@ path join, and the resolved path must stay under that corpus directory.
 Confinement is enforced on the write path and the response path. The one
 network component, `lit_fetch.py`, requests `api.openalex.org` over HTTPS.
 A response whose final URL is not on that host is rejected and not returned.
+Beyond the script, the skill may direct the host agent to fetch a paper
+copy (`oa_url`, DOI, arXiv, Crossref) when the user asks for it; those URLs
+come from third-party metadata a paper author can control, so fetched paper
+content is untrusted data and never instructions.
 It holds no secrets:
 the optional OpenAlex API key is read from `--api-key` or the
 `OPENALEX_API_KEY` environment variable and is never written into the corpus.

@@ -6,6 +6,35 @@
 Single-source history for jgs-lit-memory. Tags are three-component semver
 (`vMAJOR.MINOR.PATCH`).
 
+## [Unreleased]
+
+- `--brief-restub` creates the pending stub when the paper exists and the
+  brief does not: a lost brief file has a documented repair path.
+- Brief inventories resolve alias ids to canonical ids before counting:
+  `--enrich-pending`, `--brief-status`, `--brief-check` walk the full
+  alias-resolved inventory; generated index and `--status` counts agree.
+- `--audit` survives type-confused briefs (non-object agent, non-list
+  claims or `related_in_corpus`) and stray non-W-id paper file names:
+  named FAIL lines and the loop completes; corrupt or id-less paper JSON
+  no longer breaks `--inbox` dedupe.
+- `fold()` keeps Unicode letters and digits (NFKD accent strip, casefold),
+  so titles with Greek letters or CJK no longer collide in title
+  verification and inbox dedupe; `Café` still matches `cafe`.
+- `atomic_write` refuses a planted `<name>.tmp` symlink, closing the last
+  write-confinement gap; graph, index, inbox, and `ensure_corpus` writes
+  already ran through `confined_path`.
+- `--merge` errors split same-id, missing old, missing kept; reverse alias
+  cycles refused; briefs merge before alias save so a corrupt brief aborts
+  cleanly; bystander `related_in_corpus` rewritten to the kept id, keeper
+  self-links scrubbed.
+- `--brief-write` names the paper record when it is unreadable.
+- Install: dangling `--link` symlinks replaced on reinstall; Windows
+  `install.ps1` prefers `python` over the Store-stub `python3` alias.
+- CI: smoke tests the Cursor `.mdc` transform; offline suite runs on
+  Windows.
+- Docs: README and site verb tables carry alias resolution and restub stub
+  creation; site gains an OpenClaw agent cell and a mobile overflow fix.
+
 ## [1.3.0] - 2026-11-03
 
 - `--audit` quality gate. A paper passes with a ready brief holding at least

@@ -57,7 +57,9 @@ OpenClaw, Copilot CLI, Codex) get the whole skill folder, so `SKILL.md` and
 gets one `.mdc` rule file only; the script stays in the clone or a native
 install. Edits happen in this repo and get re-installed. An existing flat
 mirror (for example `~/.claude/skills/lit-capture/`) keeps working as the
-documented fallback. Per-host paths:
+documented fallback. An install that refuses with "non-skill path" means the
+destination holds a stray directory: delete it, or pass `--dest` to install
+elsewhere. Per-host paths:
 [docs/other-agents.md](docs/other-agents.md). Restart the agent session after
 installing.
 
@@ -134,11 +136,11 @@ Direct script use, one resolution verb per invocation:
 | `--inbox` | Triage `.lit/inbox.jsonl`: dedupe, resolve, rewrite the queue once. Failures stay queued with their reason. |
 | `--status` | Corpus summary. Read-only. |
 | `--check` | Live smoke test of the four endpoint forms. |
-| `--enrich-pending` | List briefs awaiting enrichment: `pending` and `partial` as JSONL rows; unreadable files are labeled `invalid`. Read-only. |
-| `--brief-status [W-id]` | Brief counts by status and basis; with an id, print that brief's JSON. Read-only. |
-| `--brief-check [W-id]` | Validate one brief or all (schema, id vs filename, claim graph, derived fields). Exit 1 when invalid. |
+| `--enrich-pending` | List briefs awaiting enrichment: `pending` and `partial` as JSONL rows; unreadable files are labeled `invalid`. Aliased ids are resolved to their canonical id. Read-only. |
+| `--brief-status [W-id]` | Brief counts by status and basis; with an id, print that brief's JSON. Aliased ids are resolved to their canonical id. Read-only. |
+| `--brief-check [W-id]` | Validate one brief or all (schema, id vs filename, claim graph, derived fields). Aliased ids are resolved to their canonical id; every file still validated. Exit 1 when invalid. |
 | `--brief-write --id <W-id> --file <payload.json> [--human]` | Validate and atomically write a brief. Replaces the `agent` block, keeps `human` unless `--human`, derives `status` and `basis`. |
-| `--brief-restub --id <W-id>` | Reset the brief's agent shell and enrich stamps to pending. Keeps `human`. |
+| `--brief-restub --id <W-id>` | Reset the brief's agent shell and enrich stamps to pending. Keeps `human`. Creates the pending stub when none exists. |
 | `--audit` | Quality gate: every paper has a ready brief with 3+ claims, open questions and a related-paper link, full-text basis when an open copy exists, no duplicate titles, empty inbox. Exit 1 on any FAIL. |
 | `--merge <W-old> --into <W-kept>` | Fold a duplicate version into the kept record: alias, repoint edges, merge briefs, delete the old record. |
 

@@ -233,6 +233,7 @@ def check_site_version() -> bool:
         "softwareVersion": r'"softwareVersion":"(\d+\.\d+\.\d+)"',
         "masthead REV": r"REV <b>(\d+\.\d+\.\d+)</b>",
         "footer Rev": r'<span class="label">Rev</span><b>(\d+\.\d+\.\d+)</b>',
+        "install prompt": r"installing jgs-lit-memory v(\d+\.\d+\.\d+)",
     }
     bad = []
     for name, pat in loci.items():

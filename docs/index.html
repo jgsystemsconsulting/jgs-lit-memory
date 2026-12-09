@@ -195,11 +195,11 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
       <tr><td><code>--inbox</code></td><td>Triage the offline queue: dedupe, resolve, rewrite once. Failures stay queued with their reason.</td></tr>
       <tr><td><code>--status</code></td><td>Corpus summary. Read-only.</td></tr>
       <tr><td><code>--check</code></td><td>Live smoke test of the four endpoint forms.</td></tr>
-      <tr><td><code>--enrich-pending</code></td><td>List briefs awaiting enrichment: <code>pending</code> and <code>partial</code> as JSONL rows; unreadable files labeled <code>invalid</code>. Read-only.</td></tr>
-      <tr><td><code>--brief-status [W-id]</code></td><td>Brief counts by status and basis; with an id, print that brief's JSON. Read-only.</td></tr>
-      <tr><td><code>--brief-check [W-id]</code></td><td>Validate one brief or all (schema, id vs filename, claim graph, derived fields). Exit 1 when invalid.</td></tr>
+      <tr><td><code>--enrich-pending</code></td><td>List briefs awaiting enrichment: <code>pending</code> and <code>partial</code> as JSONL rows; unreadable files labeled <code>invalid</code>. Aliased ids resolve to their canonical id. Read-only.</td></tr>
+      <tr><td><code>--brief-status [W-id]</code></td><td>Brief counts by status and basis; with an id, print that brief's JSON. Aliased ids resolve to their canonical id. Read-only.</td></tr>
+      <tr><td><code>--brief-check [W-id]</code></td><td>Validate one brief or all (schema, id vs filename, claim graph, derived fields). Aliased ids resolve to their canonical id; every file still validated. Exit 1 when invalid.</td></tr>
       <tr><td><code>--brief-write --id &lt;W-id&gt; --file &lt;payload.json&gt; [--human]</code></td><td>Validate and atomically write a brief. Replaces the <code>agent</code> block, keeps <code>human</code> unless <code>--human</code>, derives <code>status</code> and <code>basis</code>.</td></tr>
-      <tr><td><code>--brief-restub --id &lt;W-id&gt;</code></td><td>Reset the brief's agent shell and enrich stamps to pending. Keeps <code>human</code>.</td></tr>
+      <tr><td><code>--brief-restub --id &lt;W-id&gt;</code></td><td>Reset the brief's agent shell and enrich stamps to pending. Keeps <code>human</code>. Creates the pending stub when none exists.</td></tr>
       <tr><td><code>--audit</code></td><td>Quality gate: every paper has a ready brief with 3+ claims, open questions and a related-paper link, full-text basis when an open copy exists, no duplicate titles, empty inbox. Exit 1 on any FAIL.</td></tr>
       <tr><td><code>--merge &lt;W-old&gt; --into &lt;W-kept&gt;</code></td><td>Fold a duplicate version into the kept record: alias, repoint edges, merge briefs, delete the old record.</td></tr>
     </tbody>
@@ -218,6 +218,7 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
     <div class="cell"><h3>Gemini CLI</h3><p>Extension under <code>~/.gemini/extensions/</code>. <code>--agent gemini</code></p></div>
     <div class="cell"><h3>OpenAI Codex</h3><p>Native folder. <code>~/.agents/skills/jgs/&lt;skill&gt;/</code>. <code>--agent codex</code></p></div>
     <div class="cell"><h3>GitHub Copilot CLI</h3><p>Native folder. <code>~/.copilot/skills/jgs/&lt;skill&gt;/</code>. <code>--agent copilot</code></p></div>
+    <div class="cell"><h3>OpenClaw</h3><p>Native folder, namespaced. <code>~/.openclaw/skills/jgs/&lt;skill&gt;/</code>. <code>--agent openclaw</code></p></div>
   </div>
 </div></section>
 

@@ -3,7 +3,7 @@
 
 # Skills index
 
-Generated from each `skills/<name>/SKILL.md` frontmatter. 1 skill.
+Hand-maintained index; keep in sync with each `skills/<name>/SKILL.md` frontmatter when a skill changes. 1 skill.
 
 | Skill | Description |
 |-------|-------------|
