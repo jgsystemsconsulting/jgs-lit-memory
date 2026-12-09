@@ -36,3 +36,19 @@ jobs:
           test -f .tmp-install-check-cursor/lit-capture.mdc
           test -s .tmp-install-check-cursor/lit-capture.mdc
           grep -q "alwaysApply: false" .tmp-install-check-cursor/lit-capture.mdc
+
+  windows-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Offline test suite (Windows)
+        run: python test_lit_fetch.py
+      - name: install.ps1 smoke
+        shell: pwsh
+        run: |
+          & .\install.ps1 --dest .tmp-install-check-ps1
+          if (-not (Test-Path .tmp-install-check-ps1/lit-capture/SKILL.md)) { throw 'SKILL.md missing' }
+          if (-not (Test-Path .tmp-install-check-ps1/lit-capture/lit_fetch.py)) { throw 'lit_fetch.py missing' }

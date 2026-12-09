@@ -107,7 +107,8 @@ jobs:
               if f.startswith(".github/"):
                   continue
               if not f.endswith((".py", ".md", ".txt", ".yml", ".yaml",
-                                 ".json", ".cff", ".html", ".sh", ".ps1")):
+                                 ".json", ".cff", ".html", ".sh", ".ps1",
+                                 ".css")):
                   continue
               text = pathlib.Path(f).read_text(encoding="utf-8", errors="ignore")
               if any(rx.search(text) for rx in rxs):
