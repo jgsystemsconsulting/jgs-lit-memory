@@ -14,7 +14,7 @@ statuses, re-date reasons whose premises changed, never drop a row silently.
 An agent never marks a row `submitted`; filing is the maintainer's action
 and this ledger records it.
 
-Last reviewed: 1.3.0 / 2026-11-03
+Last reviewed: 1.4.0 / 2026-12-11
 
 ## In-host marketplaces (manifests shipped, RR-B-29a / RR-S-08)
 

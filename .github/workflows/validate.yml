@@ -182,7 +182,8 @@ jobs:
               t = pathlib.Path("docs/index.html").read_text(encoding="utf-8")
               pats = [r'"softwareVersion":"(\d+\.\d+\.\d+)"',
                       r"REV <b>(\d+\.\d+\.\d+)</b>",
-                      r'<span class="label">Rev</span><b>(\d+\.\d+\.\d+)</b>']
+                      r'<span class="label">Rev</span><b>(\d+\.\d+\.\d+)</b>',
+                      r"installing jgs-lit-memory v(\d+\.\d+\.\d+)"]
               found = [re.search(p, t) for p in pats]
               return [mm.group(1) if mm else None for mm in found]
           site_vals = site_page()
@@ -196,6 +197,7 @@ jobs:
               "index.html softwareVersion": site_vals[0],
               "index.html masthead REV": site_vals[1],
               "index.html footer Rev": site_vals[2],
+              "index.html install prompt": site_vals[3],
           }
           print(vals)
           uniq = {v for v in vals.values() if v}

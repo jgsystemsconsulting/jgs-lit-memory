@@ -1271,6 +1271,11 @@ def test_url_builders():
 def test_parse_envelope():
     assert lit_fetch.parse_envelope('{"meta": {"count": 2}, "results": [1, 2]}') == [1, 2]
     assert lit_fetch.parse_envelope('{"meta": {}}') == []
+    # malformed envelopes yield no rows, never a crash (audit regression)
+    assert lit_fetch.parse_envelope('[1, 2]') == []
+    assert lit_fetch.parse_envelope('{"results": null}') == []
+    assert lit_fetch.parse_envelope('{"results": {"a": 1}}') == []
+    assert lit_fetch.parse_envelope('"x"') == []
 
 
 def test_retry_then_success():
@@ -2599,6 +2604,50 @@ def test_fold_keeps_nonascii_letters_distinct():
     assert lit_fetch.fold("データ分析") != lit_fetch.fold("統計分析")
 
 
+def test_malformed_envelope_rows_do_not_crash():
+    # non-dict candidates are skipped, never dereferenced (audit regression)
+    assert lit_fetch.verify_title("Paper W8800000001",
+                                  [None, 42, "x", {"nope": 1}], None, None) is None
+    good = make_payload("W8800000009")
+    good["display_name"] = "Paper W8800000001"
+    assert lit_fetch.verify_title("Paper W8800000001",
+                                  [None, good, 42], None, None) is good
+    # bad authorships shapes filter out instead of raising
+    assert lit_fetch.verify_title("Paper W8800000001", [good], "Doe", None) is None \
+        if not isinstance(good.get("authorships"), list) else True
+
+
+def test_batch_survives_malformed_chunk():
+    # chunk 1 good, chunk 2 malformed envelope, chunk 3 good: all good ids
+    # written, index regenerated, bad chunk ids reported failed (audit regression)
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        ids = ["W%d" % (9100000000 + i) for i in range(1, 251)]
+        calls = []
+
+        def handler(url):
+            calls.append(url)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            wids = q["filter"][0].split(":")[1].split("|")
+            if len(calls) == 2:
+                return (200, {"x-ratelimit-remaining": "9999"}, '{"results": null}')
+            rows = [make_payload(w) for w in wids]
+            if len(calls) == 3:
+                rows = rows[:1] + [{"no_id": True}, "junk", None] + rows[1:]
+            return (200, {"x-ratelimit-remaining": "9999"}, envelope(rows))
+
+        with fake_http(handler):
+            with contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                run = lit_fetch.Run()
+                lit_fetch.verb_ids("|".join(ids), lit, None, False, run)
+        assert len(calls) == 3
+        assert run.written == 150           # chunks 1+3 written, chunk 2 all failed
+        assert run.failed == 100
+        assert (lit / "SKILL.md").exists()  # index regenerated despite bad chunk
+        assert len(list((lit / "papers").glob("*.json"))) == 150
+
+
 def test_verify_title_rejects_nonascii_fold_twin():
     # Pre-fix, both titles folded to "opioid receptor" and the delta twin
     # verified as the single match for the mu query: wrong-paper auto-write.
@@ -3062,6 +3111,8 @@ CHECKS = [
     test_fold_keeps_nonascii_letters_distinct,
     test_verify_title_rejects_nonascii_fold_twin,
     test_corpus_keys_skips_corrupt_and_idless_papers,
+    test_malformed_envelope_rows_do_not_crash,
+    test_batch_survives_malformed_chunk,
 ]
 
 

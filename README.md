@@ -5,7 +5,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/licence-MIT-green" alt="Licence: MIT">
-  <img src="https://img.shields.io/badge/version-1.3.0-green" alt="Version 1.3.0">
+  <img src="https://img.shields.io/badge/version-1.4.0-green" alt="Version 1.4.0">
   <img src="https://img.shields.io/badge/skills-1-blueviolet" alt="1 skill">
   <img src="https://img.shields.io/badge/tested%20with-ZCode-8A2BE2" alt="Tested with ZCode">
   <img src="https://img.shields.io/badge/tested%20with-Claude%20Code-8A2BE2" alt="Tested with Claude Code">
@@ -69,7 +69,7 @@ Copy the prompt below into your coding agent (ZCode, Claude Code, Cursor, or
 similar). It reads this README and installs the pack autonomously.
 
 ```text
-Install jgs-lit-memory v1.3.0 (agent skill pack). Read the README and follow it. Do not invent steps.
+Install jgs-lit-memory v1.4.0 (agent skill pack). Read the README and follow it. Do not invent steps.
 
 Repository: https://github.com/jgsystemsconsulting/jgs-lit-memory
 
@@ -141,7 +141,7 @@ Direct script use, one resolution verb per invocation:
 | `--brief-check [W-id]` | Validate one brief or all (schema, id vs filename, claim graph, derived fields). Aliased ids are resolved to their canonical id; every file still validated. Exit 1 when invalid. |
 | `--brief-write --id <W-id> --file <payload.json> [--human]` | Validate and atomically write a brief. Replaces the `agent` block, keeps `human` unless `--human`, derives `status` and `basis`. |
 | `--brief-restub --id <W-id>` | Reset the brief's agent shell and enrich stamps to pending. Keeps `human`. Creates the pending stub when none exists. |
-| `--audit` | Quality gate: every paper has a ready brief with 3+ claims, open questions and a related-paper link, full-text basis when an open copy exists, no duplicate titles, empty inbox. Exit 1 on any FAIL. |
+| `--audit` | Quality gate: every paper has a ready brief with 3+ claims, open questions and a related-paper link, full-text basis (abstract passes with a `fulltext-unavailable:` note if an open copy exists, or with any non-empty notes if none exists), no duplicate titles, empty inbox. Exit 1 on any FAIL. |
 | `--merge <W-old> --into <W-kept>` | Fold a duplicate version into the kept record: alias, repoint edges, merge briefs, delete the old record. |
 
 Common flags: `--dir <path>` (default `.lit`), `--api-key <key>` (default env
@@ -217,4 +217,4 @@ improvement form. Questions: [Discussions](https://github.com/jgsystemsconsultin
 Security: see [SECURITY.md](SECURITY.md) (private advisory; do not open a
 public issue). Product and support email: support@jgsystemsconsulting.com.
 
-Version: 1.3.0. History: [CHANGELOG.md](CHANGELOG.md).
+Version: 1.4.0. History: [CHANGELOG.md](CHANGELOG.md).

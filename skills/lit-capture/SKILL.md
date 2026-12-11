@@ -1,6 +1,6 @@
 ---
 name: lit-capture
-description: Capture scholarly papers met in research conversations into this project's .lit corpus, triage the capture inbox, and answer literature questions from the local corpus before re-searching. Use when a paper with a DOI, arXiv id, OpenAlex W-id, or exact title plus author or year comes up and looks worth keeping, when the user asks to capture, save, or file a paper, or when a literature question may already be answered by the corpus. Not for casual mentions the user has not asked to keep. After capture, drain the paper-brief enrichment queue with --enrich-pending.
+description: Capture scholarly papers met in research conversations into this project's .lit corpus, triage the capture inbox, and answer literature questions from the local corpus before re-searching. Use when a paper with a DOI, arXiv id, OpenAlex W-id, or exact title (author and/or year optional) comes up and looks worth keeping, when the user asks to capture, save, or file a paper, or when a literature question may already be answered by the corpus. Not for casual mentions the user has not asked to keep. After capture, drain the paper-brief enrichment queue with --enrich-pending.
 ---
 
 <!-- Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE. -->
@@ -38,7 +38,8 @@ repo root), `--api-key <key>` (default env `OPENALEX_API_KEY`).
 ## When to use
 
 A paper enters the conversation with enough identity to fetch (DOI, arXiv id,
-W-id, or exact title plus author and/or year) and looks worth keeping. Capture
+W-id, or exact title; author and/or year are optional disambiguators) and looks
+worth keeping. Capture
 takes under a minute and never leaves the chat.
 
 ## Extract, do not fetch blindly

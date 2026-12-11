@@ -67,12 +67,15 @@ def reconstruct_abstract(inv_idx):
     None or empty stays None. Trailing junk in the index is kept verbatim;
     v1 never strips it (spec: joined text kept verbatim).
     """
-    if not inv_idx:
+    if not isinstance(inv_idx, dict) or not inv_idx:
         return None
     positions = {}
     for word, idxs in inv_idx.items():
+        if not isinstance(idxs, (list, tuple)):
+            continue
         for i in idxs:
-            positions[i] = word
+            if isinstance(i, int):
+                positions[i] = word
     return " ".join(positions[i] for i in sorted(positions))
 
 
@@ -86,31 +89,55 @@ def author_display_name(authorship):
     return author.get("display_name") or None
 
 
+def _dict_or_empty(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _clean_refs(values):
+    if not isinstance(values, (list, tuple)):
+        return []
+    refs = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        ref = bare_wid(value)
+        if WID_RE.match(ref):
+            refs.append(ref)
+    return refs
+
+
+def _list_or_empty(values):
+    return values if isinstance(values, (list, tuple)) else []
+
+
 def normalize_work(payload, seed, source, captured_at=None):
     """Map a raw OpenAlex work object to the corpus record schema.
 
     The record id is the bare canonical W-id and always matches the file name
     the caller writes. captured_at defaults to now, ISO 8601 UTC.
     """
+    if not isinstance(payload, dict):
+        raise IdentityError("rejected payload: not an object")
     if captured_at is None:
         captured_at = now_iso()
+    open_access = _dict_or_empty(payload.get("open_access"))
+    primary_location = _dict_or_empty(payload.get("primary_location"))
+    source_obj = _dict_or_empty(primary_location.get("source"))
     return {
-        "id": checked_id(payload["id"], WID_RE),
+        "id": checked_id(payload.get("id"), WID_RE),
         "doi": bare_doi(payload.get("doi")),
         "display_name": payload.get("display_name"),
         "publication_date": payload.get("publication_date"),
         "publication_year": payload.get("publication_year"),
         "cited_by_count": payload.get("cited_by_count"),
         "authors": [author_display_name(a)
-                    for a in payload.get("authorships") or []
+                    for a in _list_or_empty(payload.get("authorships"))
                     if author_display_name(a)],
-        "topics": [t["display_name"] for t in payload.get("topics") or []
+        "topics": [t["display_name"] for t in _list_or_empty(payload.get("topics"))
                    if isinstance(t, dict) and t.get("display_name")],
-        "oa_url": (payload.get("open_access") or {}).get("oa_url"),
-        "venue": ((payload.get("primary_location") or {}).get("source") or {})
-                 .get("display_name"),
-        "referenced_works": [bare_wid(w)
-                             for w in payload.get("referenced_works") or []],
+        "oa_url": open_access.get("oa_url"),
+        "venue": source_obj.get("display_name"),
+        "referenced_works": _clean_refs(payload.get("referenced_works")),
         "seed": seed,
         "captured_at": captured_at,
         "source": source,
@@ -126,13 +153,15 @@ def verify_title(query_title, candidates, author_surname=None, year=None):
     publication_year matches. Zero survivors, or two or more after the
     supplied checks, return None: near-misses and ambiguity never auto-write.
     """
+    # non-dict candidates (malformed envelope rows) carry no title: skip them
     matches = [c for c in candidates
-               if fold(c.get("display_name")) == fold(query_title)]
+               if isinstance(c, dict)
+               and fold(c.get("display_name")) == fold(query_title)]
     if author_surname is not None:
         s = author_surname.lower()
         matches = [c for c in matches
                    if any(s in (author_display_name(a) or "").lower()
-                          for a in c.get("authorships") or [])]
+                          for a in _list_or_empty(c.get("authorships")))]
     if year is not None:
         matches = [c for c in matches
                    if str(c.get("publication_year")) == str(year)]
@@ -260,31 +289,66 @@ def dedupe_inbox(entries, known_keys):
     return kept, duplicates
 
 
+def _valid_edge(e):
+    return (isinstance(e, dict)
+            and isinstance(e.get("source"), str)
+            and isinstance(e.get("target"), str)
+            and PAPER_ID_RE.match(e["source"])
+            and PAPER_ID_RE.match(e["target"]))
+
+
+def _edge_or_none(e):
+    if not isinstance(e, dict):
+        return None
+    source, target = e.get("source"), e.get("target")
+    if not isinstance(source, str) or not isinstance(target, str):
+        return None
+    if not (PAPER_ID_RE.match(source) and PAPER_ID_RE.match(target)):
+        return None
+    return {"source": source, "target": target}
+
+
 def union_edges(existing, new):
     """Union edge lists, deduped on (source, target), input order preserved."""
     out, seen = [], set()
     for e in list(existing) + list(new):
-        key = (e["source"], e["target"])
+        edge = _edge_or_none(e)
+        if edge is None:
+            continue
+        key = (edge["source"], edge["target"])
         if key not in seen and key[0] != key[1]:
             seen.add(key)
-            out.append({"source": e["source"], "target": e["target"]})
+            out.append(edge)
     return out
 
 
 def resolve_alias(wid, aliases):
     """Follow alias chains to the final canonical W-id. Cycle-safe."""
+    if not isinstance(aliases, dict):
+        return wid
     seen = set()
-    while wid in aliases and wid not in seen:
+    while isinstance(wid, str) and wid in aliases and wid not in seen:
         seen.add(wid)
-        wid = aliases[wid]
+        nxt = aliases[wid]
+        if not isinstance(nxt, str):
+            break
+        wid = nxt
     return wid
 
 
 def remap_edges(edges, aliases):
     """Repoint every edge endpoint through the full alias table."""
-    return [{"source": resolve_alias(e["source"], aliases),
-             "target": resolve_alias(e["target"], aliases)}
-            for e in edges]
+    out = []
+    for e in edges or []:
+        edge = _edge_or_none(e)
+        if edge is None:
+            continue
+        source = resolve_alias(edge["source"], aliases)
+        target = resolve_alias(edge["target"], aliases)
+        if (isinstance(source, str) and isinstance(target, str)
+                and PAPER_ID_RE.match(source) and PAPER_ID_RE.match(target)):
+            out.append({"source": source, "target": target})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -697,8 +761,15 @@ def write_one(payload, lit_dir, run, seed, source):
 
 def edges_of(records):
     """Citation edges from normalized records: source cites target, bare W-ids."""
-    return [{"source": r["id"], "target": t}
-            for r in records for t in r["referenced_works"]]
+    edges = []
+    for r in records or []:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+            continue
+        if not PAPER_ID_RE.match(r["id"]):
+            continue
+        for target in _clean_refs(r.get("referenced_works")):
+            edges.append({"source": r["id"], "target": target})
+    return edges
 
 
 def load_edges(lit_dir):
@@ -711,9 +782,12 @@ def load_edges(lit_dir):
         raise RuntimeError("corrupt graph file edges.jsonl: {0}".format(exc)) from exc
     # OSError deliberately propagates unwrapped (spec graph-wrap-clean)
     try:
-        return [json.loads(line) for line in text.splitlines() if line.strip()]
+        edges = [json.loads(line) for line in text.splitlines() if line.strip()]
     except json.JSONDecodeError as exc:
         raise RuntimeError("corrupt graph file edges.jsonl: {0}".format(exc)) from exc
+    if not all(_valid_edge(e) for e in edges):
+        raise RuntimeError("corrupt graph file edges.jsonl: invalid edge line")
+    return edges
 
 
 def load_aliases(lit_dir):
@@ -726,9 +800,14 @@ def load_aliases(lit_dir):
         raise RuntimeError("corrupt graph file aliases.json: {0}".format(exc)) from exc
     # OSError deliberately propagates unwrapped (spec graph-wrap-clean)
     try:
-        return json.loads(text)
+        aliases = json.loads(text)
     except json.JSONDecodeError as exc:
         raise RuntimeError("corrupt graph file aliases.json: {0}".format(exc)) from exc
+    if not isinstance(aliases, dict) or not all(
+            isinstance(k, str) and isinstance(v, str)
+            for k, v in aliases.items()):
+        raise RuntimeError("corrupt graph file aliases.json: invalid alias mapping")
+    return aliases
 
 
 def save_aliases(lit_dir, aliases):
@@ -746,7 +825,7 @@ def remap_brief(lit_dir, old, new):
     an exact conflict keeps the newer). The old file is removed either way.
     paper_captured_at is refreshed from the paper record when it exists."""
     old_p, new_p = brief_path(lit_dir, old), brief_path(lit_dir, new)
-    if not old_p.exists():
+    if old_p == new_p or not old_p.exists():
         return
     old_b = load_brief(lit_dir, old)
     new_b = load_brief(lit_dir, new)
@@ -830,6 +909,8 @@ def boundary_nodes(lit_dir):
     have = {p.stem for p in papers_dir.glob("*.json")} if papers_dir.is_dir() else set()
     endpoints = set()
     for e in load_edges(lit_dir):
+        if not _valid_edge(e):
+            continue
         endpoints.add(bare_wid(e["source"]))
         endpoints.add(bare_wid(e["target"]))
     return endpoints - have
@@ -987,8 +1068,12 @@ def _assert_openalex(url):
     safe = re.sub(r"([?&]api_key=)[^&#]*", r"\g<1>REDACTED", url)
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        raise urllib.error.URLError("rejected URL: " + safe)
     if (parsed.scheme != "https" or host != "api.openalex.org"
-            or parsed.port not in (None, 443)
+            or port not in (None, 443)
             or parsed.username or parsed.password):
         raise urllib.error.URLError("rejected URL: " + safe)
 
@@ -1049,8 +1134,15 @@ def search_url(title, api_key):
 
 
 def parse_envelope(body):
-    """results list from a list/filter/search envelope {"meta": ..., "results": [...]}."""
-    return json.loads(body).get("results", [])
+    """Results list from a list/filter/search envelope
+    {"meta": ..., "results": [...]}. A non-object envelope or a
+    non-list ``results`` yields [] (no rows), never a crash: one
+    malformed chunk cannot abort later chunks or skip index regen."""
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        return []
+    results = data.get("results", [])
+    return results if isinstance(results, list) else []
 
 
 def warn_keyless(call_type, api_key):
@@ -1086,7 +1178,9 @@ def capture_identifier(identifier, is_wid_form, lit_dir, api_key, run):
     ensure_corpus(lit_dir)
     status, headers, body = http_get(work_url(identifier, api_key))
     payload = json.loads(body)
-    canonical = checked_id(payload["id"], WID_RE)
+    if not isinstance(payload, dict):
+        raise IdentityError("rejected payload: not an object")
+    canonical = checked_id(payload.get("id"), WID_RE)
     requested = bare_wid(identifier) if is_wid_form else None
     aliases = load_aliases(lit_dir)
     if requested and requested != canonical and requested not in aliases:
@@ -1118,9 +1212,12 @@ def verb_title(title, author, year, lit_dir, api_key, run):
         run.fail(title, "verification failed")
         print("no single verified match; top candidates:")
         for c in candidates[:5]:
-            print("  {0}  {1}  {2}".format(bare_wid(c.get("id", "W?")),
-                                           c.get("publication_year"),
-                                           c.get("display_name")))
+            if isinstance(c, dict):
+                print("  {0}  {1}  {2}".format(bare_wid(c.get("id", "W?")),
+                                               c.get("publication_year"),
+                                               c.get("display_name")))
+            else:
+                print("  W?  None  None")
     else:
         promote_payload(hit, lit_dir, run, seed=True, source="capture")
     if headers.get("x-ratelimit-remaining") == "0":
@@ -1176,7 +1273,10 @@ def verb_ids(raw_ids, lit_dir, api_key, seed_flag, run):
     for i, chunk in enumerate(chunks):
         status, headers, body = http_get(ids_filter_url(chunk, api_key))
         results = parse_envelope(body)
-        by_id = {bare_wid(r["id"]): r for r in results}
+        # skip rows that are not objects or carry no usable id: one bad row
+        # must not abort later chunks or skip index regeneration
+        by_id = {bare_wid(r["id"]): r for r in results
+                 if isinstance(r, dict) and r.get("id")}
         records = []
         for wid in chunk:
             payload = by_id.get(wid) or by_id.get(resolve_alias(wid, aliases))
@@ -1204,8 +1304,12 @@ def verb_ids(raw_ids, lit_dir, api_key, seed_flag, run):
                 except Exception as exc:
                     run.fail("brief-remap:" + wid,
                              str(exc) or exc.__class__.__name__)
-            record, wrote = write_one(payload, lit_dir, run,
-                                      seed=seed_flag, source="fetch")
+            try:
+                record, wrote = write_one(payload, lit_dir, run,
+                                          seed=seed_flag, source="fetch")
+            except IdentityError as exc:
+                run.fail(wid, str(exc) or exc.__class__.__name__)
+                continue
             records.append(record)
         write_edges(lit_dir, edges_of(records))
         if headers.get("x-ratelimit-remaining") == "0":
@@ -1808,6 +1912,11 @@ def validate_verb(args, verb):
     if verb == "brief_check" and args.brief_check != "all":
         if not args.brief_check or not PAPER_ID_RE.match(bare_wid(args.brief_check)):
             print("error: --brief-check expects W-id or LOCAL-id",
+                  file=sys.stderr)
+            sys.exit(2)
+    if verb == "brief_status" and args.brief_status != "all":
+        if not args.brief_status or not PAPER_ID_RE.match(bare_wid(args.brief_status)):
+            print("error: --brief-status expects W-id or LOCAL-id",
                   file=sys.stderr)
             sys.exit(2)
     if verb == "brief_write" and not args.file:

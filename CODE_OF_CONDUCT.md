@@ -34,9 +34,9 @@ Unacceptable behaviour includes:
 ## Enforcement
 
 Report incidents by opening a private GitHub security advisory on this
-repository, or by contacting JG Systems Consulting Ltd at the registered
-office in LICENSE. Maintainers will review and respond. Maintainers who do
-not follow or enforce this Code of Conduct may be removed from the project
+repository, or by contacting JG Systems Consulting Ltd at
+support@jgsystemsconsulting.com. Maintainers will review and respond.
+Maintainers who do not follow or enforce this Code of Conduct may be removed from the project
 team.
 
 This Code of Conduct is adapted from the [Contributor Covenant][cc],

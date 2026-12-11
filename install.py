@@ -118,6 +118,8 @@ def install_cursor(src: Path, dest: Path, *, dry: bool) -> None:
     if dry:
         print(f"  would write {src.name} -> {dest}")
         return
+    if dest.is_dir() and not dest.is_symlink():
+        raise SystemExit(f"refusing to overwrite directory as rule file: {dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(render_mdc(src), encoding="utf-8")
     print(f"  wrote {src.name} -> {dest}")
@@ -133,6 +135,10 @@ def install_gemini(src: Path, dest: Path, *, dry: bool) -> None:
     if dry:
         print(f"  would install extension {src.name} -> {dest}")
         return
+    if not (src / "lit_fetch.py").is_file():
+        raise SystemExit(
+            f"refusing Gemini install: {src} has no lit_fetch.py to bundle"
+        )
     if dest.is_symlink() or dest.exists():
         known = (
             dest.is_symlink()

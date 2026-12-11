@@ -6,7 +6,7 @@
 Single-source history for jgs-lit-memory. Tags are three-component semver
 (`vMAJOR.MINOR.PATCH`).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-11
 
 - `--brief-restub` creates the pending stub when the paper exists and the
   brief does not: a lost brief file has a documented repair path.
@@ -17,17 +17,27 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
   claims or `related_in_corpus`) and stray non-W-id paper file names:
   named FAIL lines and the loop completes; corrupt or id-less paper JSON
   no longer breaks `--inbox` dedupe.
+- Brief validation rejects non-string or blank `supports`/`contradicts`
+  claim-link elements: each element must be a non-empty string.
 - `fold()` keeps Unicode letters and digits (NFKD accent strip, casefold),
   so titles with Greek letters or CJK no longer collide in title
   verification and inbox dedupe; `Café` still matches `cafe`.
 - `atomic_write` refuses a planted `<name>.tmp` symlink, closing the last
   write-confinement gap; graph, index, inbox, and `ensure_corpus` writes
   already ran through `confined_path`.
+- Corrupt graph files fail cleanly: unreadable or malformed
+  `graph/edges.jsonl` and `graph/aliases.json` raise a `RuntimeError`
+  naming the file, instead of a raw decode traceback.
 - `--merge` errors split same-id, missing old, missing kept; reverse alias
   cycles refused; briefs merge before alias save so a corrupt brief aborts
   cleanly; bystander `related_in_corpus` rewritten to the kept id, keeper
   self-links scrubbed.
 - `--brief-write` names the paper record when it is unreadable.
+- Malformed OpenAlex responses no longer abort a capture run: type-confused
+  work fields and malformed list envelopes (`results` missing, null or
+  non-list, non-object rows) are skipped or reported per id, later chunks
+  still run, and the index still regenerates. Garbage `referenced_works`
+  entries are filtered to valid W-ids.
 - Install: dangling `--link` symlinks replaced on reinstall; Windows
   `install.ps1` prefers `python` over the Store-stub `python3` alias.
 - CI: smoke tests the Cursor `.mdc` transform; offline suite runs on
@@ -44,8 +54,7 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
 - `--merge <W-old> --into <W-kept>` folds a duplicate version into one record
   and repoints edges. Briefs mtime-merge on fold: the newer file's agent
   block wins, non-empty human notes from both sides survive except where
-  they conflict (an exact conflict keeps the newer file's value), and
-  bystander `related_in_corpus` links are repointed to the kept id.
+  they conflict (an exact conflict keeps the newer file's value).
 - `--audit` also fails related-paper links that point at the paper itself
   or at a record not in the corpus.
 - A listed open-access copy that fails to download passes the gate when the

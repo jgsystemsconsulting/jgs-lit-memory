@@ -17,9 +17,11 @@ python scripts/check_release.py # local release gate
 
 `scripts/check_release.py` is the local release gate: required files,
 forbidden tracked paths, leak sentinels, Python headers and SPDX, UTF-8 BOM
-in parser-critical files, version consistency across the version-bearing
-sources, and SKILL.md frontmatter lint. `.github/workflows/validate.yml`
-runs the equivalent checks inline as the CI authority; it reads files only
+in parser-critical files, machine-local path strings (RR-B-34), version
+consistency across the version-bearing sources (including the
+docs/index.html page strings), and SKILL.md frontmatter lint.
+`.github/workflows/validate.yml` runs the equivalent checks inline as the CI
+authority; it reads files only
 and never executes repo code.
 
 `python skills/lit-capture/lit_fetch.py --check` is the live endpoint smoke
