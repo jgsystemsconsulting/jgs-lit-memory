@@ -3140,6 +3140,8 @@ def test_harvest_input_parsing():
     assert lit_fetch.parse_anchor_file("W1|W2") == ["W1", "W2"]
     assert lit_fetch.parse_anchor_file("W1\nW2\n") == ["W1", "W2"]
     assert lit_fetch.parse_anchor_file('"W1","W1"') == ["W1"]
+    assert lit_fetch.parse_anchor_file('[{"id":"W1","strand":"x"},{"id":"W2"}]') == ["W1", "W2"]
+    assert lit_fetch.parse_anchor_file('{"anchors": [{"id": "W1"}]}') == ["W1"]
     for bad, token in (('["W1", "oops"]', "oops"), ("W1|nope|x", "nope")):
         try:
             lit_fetch.parse_anchor_file(bad)

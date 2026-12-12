@@ -1252,10 +1252,14 @@ def parse_anchor_file(text):
         data = json.loads(raw)
     except (json.JSONDecodeError, ValueError):
         data = None
+    def _tok(t):
+        if isinstance(t, dict) and "id" in t:
+            return str(t["id"])
+        return str(t)
     if isinstance(data, list):
-        tokens = [str(t) for t in data]
+        tokens = [_tok(t) for t in data]
     elif isinstance(data, dict) and isinstance(data.get("anchors"), list):
-        tokens = [str(t) for t in data["anchors"]]
+        tokens = [_tok(t) for t in data["anchors"]]
     if tokens is None:
         tokens = [t for t in re.split(r"[|,\n\r]+", raw) if t.strip()]
     out, seen = [], set()
