@@ -77,6 +77,20 @@ python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --doi 10.1038/nature12373
 python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --title "Exact Title" --author Surname --year 2024
 ```
 
+Two-layer anchor snowball (dry-run first; writes `candidates.json`, touches nothing in `.lit/`):
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --harvest anchors.json --dry-run --out candidates.json
+```
+
+Apply top ranked candidates seeds (`source="harvest"`, skip-if-exists, safe re-run):
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --harvest anchors.json --limit 300 --dir .lit
+```
+
+Order: pool degree desc, cited_by_count desc, publication year desc, W-id asc.
+
 Report the `written=N skipped=M failed=K` summary block to the user. Then stage
 the capture: `git add .lit`.
 
@@ -161,6 +175,12 @@ python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --brief-check
 
 ```bash
 python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --audit
+```
+
+Tiered audit (pending stubs counted, not failing; duplicates and non-empty inbox still fail):
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --audit --allow-pending
 ```
 
    The bar per paper: status `ready`; at least three claims; at least one

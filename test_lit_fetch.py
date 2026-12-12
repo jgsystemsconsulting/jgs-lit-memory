@@ -3148,6 +3148,114 @@ def test_harvest_input_parsing():
             assert token in str(exc)
 
 
+def _harvest_handler(seen):
+    def handler(url):
+        seen.append(url)
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        filt = q.get("filter", [""])[0]
+        if filt.startswith("ids.openalex:"):
+            ids = filt.split(":", 1)[1].split("|")
+            results = []
+            for wid in ids:
+                if wid == "W11":
+                    p = make_payload("W11", ["W21", "W22"])
+                    p["cited_by_count"] = 10
+                    p["publication_year"] = 2018
+                elif wid == "W12":
+                    p = make_payload("W12", ["W22", "W23"])
+                    p["cited_by_count"] = 20
+                    p["publication_year"] = 2019
+                elif wid == "W21":
+                    p = make_payload("W21")
+                    p["cited_by_count"] = 5
+                    p["publication_year"] = 2016
+                elif wid == "W22":
+                    p = make_payload("W22")
+                    p["cited_by_count"] = 99
+                    p["publication_year"] = 2021
+                else:
+                    p = make_payload(wid)
+                    p["cited_by_count"] = 99
+                    p["publication_year"] = 2023
+                results.append(p)
+            return 200, {}, json.dumps({"meta": {}, "results": results})
+        if filt.startswith("cites:W11"):
+            meta = {} if "cursor" in q else {"next_cursor": "page2"}
+            row = make_payload("W22")
+            row["cited_by_count"] = 99
+            row["publication_year"] = 2021
+            row2 = make_payload("W24")
+            row2["cited_by_count"] = 1
+            row2["publication_year"] = 2024
+            both = [row, row2] if "cursor" in q else [row]
+            return 200, {}, json.dumps({"meta": meta, "results": both})
+        if filt.startswith("cites:W12"):
+            row = make_payload("W23")
+            row["cited_by_count"] = 7
+            row["publication_year"] = 2022
+            return 200, {}, json.dumps({"meta": {}, "results": [row]})
+        return 404, {}, "{}"
+
+    return handler
+
+
+def test_harvest_dry_run_writes_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        anchor_file = pathlib.Path(tmp) / "anchors.json"
+        anchor_file.write_text(json.dumps(["W11", "W12"]), encoding="utf-8")
+        out_path = pathlib.Path(tmp) / "candidates.json"
+        seen = []
+        with fake_http(_harvest_handler(seen)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = lit_fetch.verb_harvest(str(anchor_file), lit, "KEY",
+                                            lit_fetch.Run(), dry_run=True,
+                                            out_path=str(out_path))
+        assert rc == 0
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+        assert [r["id"] for r in data] == ["W22", "W23", "W21", "W24"], data
+        assert data[0]["degree"] == 2 and data[0]["anchors"] == ["W11", "W12"]
+        assert not (lit / "papers").exists()
+        assert not lit.exists()
+
+
+def test_harvest_apply_writes_seeds():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        anchor_file = pathlib.Path(tmp) / "anchors.json"
+        anchor_file.write_text("W11|W12", encoding="utf-8")
+        seen = []
+        with fake_http(_harvest_handler(seen)):
+            run = lit_fetch.Run()
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = lit_fetch.verb_harvest(str(anchor_file), lit, "KEY", run)
+        assert rc == 0, run.summary()
+        for wid in ("W21", "W22", "W23", "W24"):
+            rec = json.loads((lit / "papers" / (wid + ".json")).read_text(encoding="utf-8"))
+            assert rec["seed"] is True and rec["source"] == "harvest", rec
+        # anchors themselves not captured harvest apply
+        assert not (lit / "papers" / "W11.json").exists()
+
+
+def test_harvest_bad_anchor_writes_nothing():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        anchor_file = pathlib.Path(tmp) / "anchors.json"
+        anchor_file.write_text('["W11", "oops"]', encoding="utf-8")
+        seen = []
+        with fake_http(_harvest_handler(seen)):
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    lit_fetch.verb_harvest(str(anchor_file), lit, "KEY",
+                                           lit_fetch.Run(), dry_run=True,
+                                           out_path=str(pathlib.Path(tmp) / "c.json"))
+                    raise AssertionError("expected SystemExit")
+                except SystemExit as exc:
+                    assert exc.code == 2
+        assert seen == []
+        assert not lit.exists()
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -3257,6 +3365,9 @@ CHECKS = [
     test_audit_allow_pending,
     test_harvest_ranking,
     test_harvest_input_parsing,
+    test_harvest_dry_run_writes_nothing,
+    test_harvest_apply_writes_seeds,
+    test_harvest_bad_anchor_writes_nothing,
 ]
 
 

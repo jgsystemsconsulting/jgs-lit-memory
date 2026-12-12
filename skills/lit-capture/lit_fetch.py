@@ -200,6 +200,8 @@ def now_iso():
 # ---------------------------------------------------------------------------
 
 PAGE_SIZE = 100
+HARVEST_PER_ANCHOR_CAP = 100
+HARVEST_DEFAULT_LIMIT = 300
 
 REF_RE = re.compile(r"^(doi|arxiv|title):(.+)$", re.S)
 WID_RE = re.compile(r"^W\d+$")
@@ -1480,6 +1482,138 @@ def verb_ids(raw_ids, lit_dir, api_key, seed_flag, run):
         regenerate_index(lit_dir)
 
 
+def _harvest_layer1(anchors, api_key):
+    """Pool works anchors cite: scalar fields only, fetched in
+    PAGE_SIZE chunks ids filter. Returns {wid: pool-entry}."""
+    pool = {}
+    for chunk in chunk_ids(anchors):
+        status, headers, body = http_get(ids_filter_url(chunk, api_key))
+        by_id = {bare_wid(r["id"]): r for r in parse_envelope(body)
+                 if isinstance(r, dict) and r.get("id")}
+        for wid in chunk:
+            payload = by_id.get(wid)
+            if payload is None:
+                continue
+            for ref in _clean_refs(payload.get("referenced_works")):
+                if ref not in pool:
+                    pool[ref] = {"anchors": set(), "cited_by_count": 0,
+                                 "publication_year": None}
+                pool[ref]["anchors"].add(wid)
+    return pool
+
+
+def _harvest_scalars(wids, api_key):
+    """Fill cited_by_count / publication_year pool one ids-filter
+    pass. Unknown ids keep zero defaults."""
+    found = {}
+    for chunk in chunk_ids(list(wids)):
+        status, headers, body = http_get(ids_filter_url(chunk, api_key))
+        for r in parse_envelope(body):
+            if isinstance(r, dict) and r.get("id"):
+                found[bare_wid(r["id"])] = r
+    return found
+
+
+def _harvest_layer2(anchors, api_key, per_anchor_cap):
+    """Pool works anchor: cursor-paged cites queries,
+    per-anchor cap on rows read. Returns {wid: pool-entry}."""
+    pool = {}
+    for anchor in anchors:
+        cursor = None
+        read = 0
+        while read < per_anchor_cap:
+            status, headers, body = http_get(
+                cites_filter_url(anchor, api_key, cursor=cursor))
+            data = json.loads(body)
+            rows = data.get("results") if isinstance(data, dict) else []
+            if not isinstance(rows, list):
+                rows = []
+            for row in rows:
+                if read >= per_anchor_cap:
+                    break
+                read += 1
+                if not isinstance(row, dict) or not row.get("id"):
+                    continue
+                wid = bare_wid(row["id"])
+                if wid not in pool:
+                    pool[wid] = {"anchors": set(),
+                                 "cited_by_count": row.get("cited_by_count") or 0,
+                                 "publication_year": row.get("publication_year")}
+                pool[wid]["anchors"].add(anchor)
+            meta = data.get("meta") if isinstance(data, dict) else {}
+            nxt = meta.get("next_cursor") if isinstance(meta, dict) else None
+            if not rows or not nxt:
+                break
+            cursor = nxt
+    return pool
+
+
+def verb_harvest(anchor_path, lit_dir, api_key, run, dry_run=False,
+                 out_path=None, limit=HARVEST_DEFAULT_LIMIT,
+                 per_anchor_cap=HARVEST_PER_ANCHOR_CAP):
+    """Two-layer anchor snowball. Layer 1: works anchors cite stored
+    referenced_works, fetched here). Layer 2: works citing anchors via
+    OpenAlex cites filter, cursor paged, capped per anchor. Ranking:
+    pool degree desc, cited_by_count desc, publication year desc, W-id asc.
+
+    Dry-run writes ranked candidates JSON out_path (default
+    candidates.json in cwd) and touches nothing in lit_dir. Apply
+    writes top `limit` candidates through promote_payload
+    seed=true, source="harvest"; skip-if-exists makes re-runs safe, and
+    budget abort keeps completed writes (the Run summary prints in main).
+    Malformed anchor input exits 2 before any network call or write.
+    """
+    try:
+        text = Path(anchor_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        print("error: cannot read anchors {0}: {1}".format(anchor_path, exc),
+              file=sys.stderr)
+        sys.exit(2)
+    try:
+        anchors = parse_anchor_file(text)
+    except IdentityError as exc:
+        print("error: " + str(exc), file=sys.stderr)
+        sys.exit(2)
+    if not anchors:
+        print("error: --harvest needs one anchor W-id", file=sys.stderr)
+        sys.exit(2)
+    warn_keyless("harvest", api_key)
+    layer1 = _harvest_layer1(anchors, api_key)
+    scalars = _harvest_scalars(layer1.keys(), api_key)
+    for wid, info in layer1.items():
+        row = scalars.get(wid)
+        if row is not None:
+            info["cited_by_count"] = row.get("cited_by_count") or 0
+            info["publication_year"] = row.get("publication_year")
+    layer2 = _harvest_layer2(anchors, api_key, per_anchor_cap)
+    ranked = rank_candidates(pool_degrees(layer1, layer2))
+    ranked = [r for r in ranked if r["id"] not in anchors]
+    if dry_run:
+        dest = Path(out_path) if out_path else Path("candidates.json")
+        dest.write_text(json.dumps(ranked, indent=2) + "\n", encoding="utf-8")
+        print("harvest dry-run: {0} candidates -> {1}".format(len(ranked), dest))
+        return 0
+    ensure_corpus(lit_dir)
+    aliases = load_aliases(lit_dir)
+    todo = [r["id"] for r in ranked[:limit]]
+    for chunk in chunk_ids(todo):
+        status, headers, body = http_get(ids_filter_url(chunk, api_key))
+        by_id = {bare_wid(r["id"]): r for r in parse_envelope(body)
+                 if isinstance(r, dict) and r.get("id")}
+        for wid in chunk:
+            payload = by_id.get(wid) or by_id.get(resolve_alias(wid, aliases))
+            if payload is None:
+                run.fail(wid, "404; candidate absent harvest response")
+                continue
+            promote_payload(payload, lit_dir, run, seed=True, source="harvest")
+            if headers.get("x-ratelimit-remaining") == "0":
+                run.fail("harvest budget exhausted",
+                         "completed writes stand; re-run resume")
+                print("budget exhausted; completed writes stand")
+                break
+    return 0 if run.failed == 0 else 1
+
+
 def read_inbox(lit_dir):
     """Read inbox entries as dicts, skipping blank lines. Attaches the parsed
     ref as the internal "_ref" key (None when unparseable). A line that is not
@@ -1993,7 +2127,7 @@ def verb_brief_restub(lit_dir, raw_id):
 
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
-              "brief_write", "brief_restub", "audit", "merge")
+              "brief_write", "brief_restub", "audit", "merge", "harvest")
 
 
 def build_parser():
@@ -2007,6 +2141,15 @@ def build_parser():
     p.add_argument("--author", help="surname disambiguator for --title/--arxiv")
     p.add_argument("--year", help="year disambiguator for --title/--arxiv")
     p.add_argument("--ids", help='pipe-separated W-ids, e.g. "W123|W456"')
+    p.add_argument("--harvest", metavar="FILE",
+                   help="anchor W-id file (JSON list or pipe-separated); two-layer snowball")
+    p.add_argument("--dry-run", action="store_true",
+                   help="with --harvest: write ranked candidates only, no .lit writes")
+    p.add_argument("--out", help="candidates JSON path --harvest --dry-run (default candidates.json)")
+    p.add_argument("--limit", type=int, default=HARVEST_DEFAULT_LIMIT,
+                   help="with --harvest apply: max seeds write (default 300)")
+    p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
+                   help="with --harvest: max citing works read per anchor (default 100)")
     p.add_argument("--inbox", action="store_true", help="triage .lit/inbox.jsonl")
     p.add_argument("--status", action="store_true", help="print corpus summary")
     p.add_argument("--check", action="store_true", help="live smoke test of endpoint forms")
@@ -2050,7 +2193,7 @@ def pick_verb(args):
         names.remove("title")   # --title is the required modifier of --arxiv
     if len(names) != 1:
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
-              "--ids/--inbox/--status/--check/--enrich-pending/"
+              "--ids/--harvest/--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
               "--audit/--merge",
               file=sys.stderr)
@@ -2091,6 +2234,11 @@ def validate_verb(args, verb):
             sys.exit(2)
     if verb == "brief_write" and not args.file:
         print("error: --brief-write needs --file <payload.json>", file=sys.stderr)
+        sys.exit(2)
+    if verb != "harvest" and (args.dry_run or args.out is not None
+                              or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP):
+        print("error: --dry-run/--out/--limit/--per-anchor-cap need --harvest",
+              file=sys.stderr)
         sys.exit(2)
 
 
@@ -2138,6 +2286,11 @@ def main(argv=None):
                 run.fail(args.title, str(exc) or exc.__class__.__name__)
         elif verb == "ids":
             verb_ids(args.ids, lit_dir, api_key, args.seed, run)
+        elif verb == "harvest":
+            return verb_harvest(args.harvest, lit_dir, api_key, run,
+                                dry_run=args.dry_run, out_path=args.out,
+                                limit=args.limit,
+                                per_anchor_cap=args.per_anchor_cap)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":
