@@ -3221,7 +3221,7 @@ def test_harvest_dry_run_writes_nothing():
         assert not lit.exists()
 
 
-def test_harvest_apply_writes_seeds():
+def test_harvest_apply_budget_abort():
     with tempfile.TemporaryDirectory() as tmp:
         lit = pathlib.Path(tmp) / ".lit"
         anchor_file = pathlib.Path(tmp) / "anchors.json"
@@ -3286,6 +3286,25 @@ def test_harvest_apply_writes_seeds():
             if ids and all(i in ("W21", "W22", "W23", "W24") for i in ids):
                 apply_seen.append(filt)
         assert len(apply_seen) == 1, filters
+
+
+def test_harvest_apply_writes_seeds():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        anchor_file = pathlib.Path(tmp) / "anchors.json"
+        anchor_file.write_text("W11|W12", encoding="utf-8")
+        seen = []
+        with fake_http(_harvest_handler(seen)):
+            run = lit_fetch.Run()
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = lit_fetch.verb_harvest(str(anchor_file), lit, "KEY", run)
+        assert rc == 0, run.summary()
+        assert run.failed == 0, run.failures
+        for wid in ("W21", "W22", "W23", "W24"):
+            rec = json.loads((lit / "papers" / (wid + ".json")).read_text(encoding="utf-8"))
+            assert rec["seed"] is True and rec["source"] == "harvest", rec
+        # anchors themselves not captured harvest apply
+        assert not (lit / "papers" / "W11.json").exists()
 
 
 def test_harvest_missing_anchor_fails_loud():
@@ -3456,9 +3475,10 @@ CHECKS = [
     test_harvest_ranking,
     test_harvest_input_parsing,
     test_harvest_dry_run_writes_nothing,
-    test_harvest_apply_writes_seeds,
+    test_harvest_apply_budget_abort,
     test_harvest_missing_anchor_fails_loud,
     test_harvest_bad_anchor_writes_nothing,
+    test_harvest_apply_writes_seeds,
 ]
 
 
