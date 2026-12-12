@@ -652,6 +652,12 @@ one by fetching its W-id (pass it to `--ids`).
 
 Analysis briefs live in `briefs/<W-id>.json`, one file per captured paper. The briefs pending and briefs partial rows count the stored status field and are the drain queue. They refresh after a successful capture, merge, `--brief-write`, or `--brief-restub`.
 
+## Facets (computed at index regeneration)
+
+__FACETS__
+Facets count records on disk at regeneration time. `(none)` rows mean the
+record predates the `keywords` / `primary_topic` fields or lacks the value.
+
 ## Query recipes (Git Bash)
 
 Grep for a title fragment across the corpus:
@@ -689,8 +695,56 @@ corpus use; do not redistribute them.
 """
 
 
+def _facet_rows(counts, limit=None):
+    rows = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    if limit is not None:
+        rows = rows[:limit]
+    return "".join("| {0} | {1} |\n".format(name, n) for name, n in rows)
+
+
+def _decade_label(year):
+    if not isinstance(year, int) or isinstance(year, bool):
+        return "(none)"
+    return "{0}s".format(year // 10 * 10)
+
+
+def facet_tables(papers):
+    """Markdown facet tables over normalized records: primary topic,
+    top-25 keywords, decade, source, seed flag. Missing values count under
+    `(none)`; old records without keywords/primary_topic keys stay valid."""
+    topics, keywords, decades, sources, seeds = {}, {}, {}, {}, {}
+    for rec in papers or []:
+        if not isinstance(rec, dict):
+            continue
+        topic = rec.get("primary_topic")
+        tname = topic.get("display_name") if isinstance(topic, dict) else None
+        tname = tname or "(none)"
+        topics[tname] = topics.get(tname, 0) + 1
+        for kw in rec.get("keywords") or []:
+            if isinstance(kw, str) and kw:
+                keywords[kw] = keywords.get(kw, 0) + 1
+        if not any(isinstance(k, str) and k for k in (rec.get("keywords") or [])):
+            keywords["(none)"] = keywords.get("(none)", 0) + 1
+        d = _decade_label(rec.get("publication_year"))
+        decades[d] = decades.get(d, 0) + 1
+        src = rec.get("source") or "(none)"
+        sources[src] = sources.get(src, 0) + 1
+        key = "seed=true" if rec.get("seed") else "seed=false"
+        seeds[key] = seeds.get(key, 0) + 1
+
+    def table(title, rows):
+        return "### {0}\n\n| value | papers |\n|---|---|\n{1}\n".format(title, rows)
+
+    return (table("Primary topic", _facet_rows(topics))
+            + table("Keywords (top 25)", _facet_rows(keywords, 25))
+            + table("Decade", _facet_rows(decades))
+            + table("Source", _facet_rows(sources))
+            + table("Seed", _facet_rows(seeds)))
+
+
 def render_index(papers, edges, boundary, inbox_pending,
-                 briefs, briefs_pending, briefs_partial, generated_at):
+                 briefs, briefs_pending, briefs_partial, generated_at,
+                 facets=""):
     """Fill the generated .lit/SKILL.md template. Placeholder replacement, not
     str.format, so the recipe snippets can contain braces freely."""
     text = INDEX_TEMPLATE
@@ -699,7 +753,7 @@ def render_index(papers, edges, boundary, inbox_pending,
                        ("BRIEFS", briefs),
                        ("BRIEFS_PENDING", briefs_pending),
                        ("BRIEFS_PARTIAL", briefs_partial),
-                       ("GENERATED", generated_at)]:
+                       ("GENERATED", generated_at), ("FACETS", facets)]:
         text = text.replace("__" + key + "__", str(value))
     return text
 
@@ -992,10 +1046,15 @@ def regenerate_index(lit_dir):
     ensure_corpus(lit_dir)
     papers = len(list((Path(lit_dir) / "papers").glob("*.json")))
     briefs, briefs_pending, briefs_partial = count_briefs(lit_dir)
+    records = []
+    for p in sorted((Path(lit_dir) / "papers").glob("*.json")):
+        rec = _read_paper_json(p)
+        if rec is not None:
+            records.append(rec)
     text = render_index(papers, len(load_edges(lit_dir)),
                         len(boundary_nodes(lit_dir)), count_inbox(lit_dir),
                         briefs, briefs_pending, briefs_partial,
-                        now_iso())
+                        now_iso(), facets=facet_tables(records))
     atomic_write(confined_path(lit_dir, "SKILL.md"), text)
 
 

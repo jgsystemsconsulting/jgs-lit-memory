@@ -1115,6 +1115,31 @@ def test_render_index():
     assert "\u2014" not in lit_fetch.INDEX_TEMPLATE
     assert "\u2014" not in text
     assert "__" not in text
+    fixture = [
+        {"primary_topic": {"id": "T1", "display_name": "Quantum computing"},
+         "keywords": ["qubit", "coherence"], "publication_year": 2019,
+         "seed": True, "source": "harvest"},
+        {"primary_topic": {"id": "T1", "display_name": "Quantum computing"},
+         "keywords": ["qubit"], "publication_year": 2024,
+         "seed": False, "source": "fetch"},
+        {"primary_topic": None, "keywords": [], "publication_year": None,
+         "seed": True, "source": "capture"},
+    ]
+    facets = lit_fetch.facet_tables(fixture)
+    assert "| Quantum computing | 2 |" in facets
+    assert "| qubit | 2 |" in facets
+    assert "| coherence | 1 |" in facets
+    assert "| 2010s | 1 |" in facets
+    assert "| 2020s | 1 |" in facets
+    assert "| harvest | 1 |" in facets
+    assert "| seed=true | 2 |" in facets
+    assert "| seed=false | 1 |" in facets
+    assert "| (none) | 1 |" in facets
+    text2 = lit_fetch.render_index(3, 10, 5, 1, 7, 6, 8,
+                                   "2026-09-16T00:00:00Z", facets=facets)
+    assert "Quantum computing" in text2
+    assert "__FACETS__" not in text2
+    assert "\u2014" not in facets
 
 
 # ---------------------------------------------------------------------------
