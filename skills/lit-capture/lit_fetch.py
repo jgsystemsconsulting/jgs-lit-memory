@@ -110,6 +110,24 @@ def _list_or_empty(values):
     return values if isinstance(values, (list, tuple)) else []
 
 
+def _keyword_names(values):
+    """Keyword display names from an OpenAlex keywords list. Non-dict rows
+    and blank names drop out; absent or non-list input yields []."""
+    return [k["display_name"] for k in _list_or_empty(values)
+            if isinstance(k, dict) and k.get("display_name")]
+
+
+def _primary_topic(value):
+    """Normalize primary_topic to {"id", "display_name"} or None. The id is
+    the bare topic id (T12345); a topic with neither id nor name is None."""
+    topic = _dict_or_empty(value)
+    tid = bare_wid(topic.get("id")) if topic.get("id") else None
+    name = topic.get("display_name") or None
+    if tid is None and name is None:
+        return None
+    return {"id": tid, "display_name": name}
+
+
 def normalize_work(payload, seed, source, captured_at=None):
     """Map a raw OpenAlex work object to the corpus record schema.
 
@@ -135,6 +153,8 @@ def normalize_work(payload, seed, source, captured_at=None):
                     if author_display_name(a)],
         "topics": [t["display_name"] for t in _list_or_empty(payload.get("topics"))
                    if isinstance(t, dict) and t.get("display_name")],
+        "keywords": _keyword_names(payload.get("keywords")),
+        "primary_topic": _primary_topic(payload.get("primary_topic")),
         "oa_url": open_access.get("oa_url"),
         "venue": source_obj.get("display_name"),
         "referenced_works": _clean_refs(payload.get("referenced_works")),
@@ -1029,6 +1049,7 @@ BACKOFF_SCHEDULE = (1, 2, 4, 8, 16)
 UA = "lit_fetch/1.0 (jgs-lit-memory)"
 SELECT_FIELDS = ("id,doi,display_name,publication_date,publication_year,"
                  "authorships,referenced_works,cited_by_count,topics,"
+                 "keywords,primary_topic,"
                  "open_access,primary_location,abstract_inverted_index")
 
 

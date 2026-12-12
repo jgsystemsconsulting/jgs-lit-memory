@@ -38,6 +38,14 @@ SAMPLE_PAYLOAD = {
         {"author": {"display_name": "Ravi Patel"}},
     ],
     "topics": [{"display_name": "Graph theory"}, {"display_name": "Data systems"}],
+    "keywords": [{"id": "https://openalex.org/keywords/qubit",
+                  "display_name": "qubit"},
+                 {"id": "https://openalex.org/keywords/coherence",
+                  "display_name": "coherence"},
+                 {"display_name": ""},
+                 "not-an-object"],
+    "primary_topic": {"id": "https://openalex.org/T12345",
+                      "display_name": "Quantum computing"},
     "open_access": {"oa_url": "https://example.org/pdf"},
     "primary_location": {"source": {"display_name": "Journal of Samples"}},
     "referenced_works": [
@@ -131,6 +139,9 @@ def test_normalize_work():
     assert rec["cited_by_count"] == 12
     assert rec["authors"] == ["Jane Doe", "Ravi Patel"]
     assert rec["topics"] == ["Graph theory", "Data systems"]
+    assert rec["keywords"] == ["qubit", "coherence"]
+    assert rec["primary_topic"] == {"id": "T12345",
+                                    "display_name": "Quantum computing"}
     assert rec["oa_url"] == "https://example.org/pdf"
     assert rec["venue"] == "Journal of Samples"
     assert rec["referenced_works"] == ["W2222222222", "W3333333333"]
@@ -146,6 +157,13 @@ def test_normalize_work():
     assert rec2["venue"] is None
     assert rec2["doi"] is None
     assert rec2["seed"] is False and rec2["source"] == "fetch"
+    bare2 = dict(SAMPLE_PAYLOAD)
+    bare2.pop("keywords")
+    bare2.pop("primary_topic")
+    rec3 = lit_fetch.normalize_work(bare2, seed=True, source="capture",
+                                    captured_at="2026-09-16T00:00:00Z")
+    assert rec3["keywords"] == []
+    assert rec3["primary_topic"] is None
     mixed = make_payload("W8800000001")
     mixed["authorships"] = [
         {"author": None},
@@ -1257,6 +1275,8 @@ def test_url_builders():
     u2 = lit_fetch.work_url("W1111111111", None)
     q2 = urllib.parse.parse_qs(urllib.parse.urlparse(u2).query)
     assert q2["select"] == [lit_fetch.SELECT_FIELDS]
+    assert "keywords" in lit_fetch.SELECT_FIELDS.split(",")
+    assert "primary_topic" in lit_fetch.SELECT_FIELDS.split(",")
     assert "api_key" not in u2 and "mailto" not in u2
     u3 = lit_fetch.ids_filter_url(["W1", "W2"], None)
     q = urllib.parse.parse_qs(urllib.parse.urlparse(u3).query)
