@@ -1207,6 +1207,17 @@ def ids_filter_url(wids, api_key):
                         "select": SELECT_FIELDS}, api_key)
 
 
+def cites_filter_url(wid, api_key, cursor=None):
+    """Citing-works list URL: cites filter, per-page=100, cursor paging.
+    First page passes cursor=None (no cursor param); later pages pass
+    meta.next_cursor token back."""
+    params = {"filter": "cites:" + wid, "per-page": str(PAGE_SIZE),
+              "select": SELECT_FIELDS}
+    if cursor is not None:
+        params["cursor"] = cursor
+    return with_params("/works", params, api_key)
+
+
 def search_url(title, api_key):
     """Verified title search URL (budgeted)."""
     return with_params("/works", {"search": title, "per-page": "5",
@@ -1223,6 +1234,71 @@ def parse_envelope(body):
         return []
     results = data.get("results", [])
     return results if isinstance(results, list) else []
+
+
+def parse_anchor_file(text):
+    """Parse anchor input into deduped W-id list, first-seen order kept.
+
+    Accepts JSON list ids, JSON object "anchors" list, or
+    pipe/newline/comma separated text. Each token bare_wid-normalized and
+    checked WID_RE; bad token raises IdentityError naming it and
+    no partial list returned.
+    """
+    raw = str(text).strip()
+    tokens = None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        data = None
+    if isinstance(data, list):
+        tokens = [str(t) for t in data]
+    elif isinstance(data, dict) and isinstance(data.get("anchors"), list):
+        tokens = [str(t) for t in data["anchors"]]
+    if tokens is None:
+        tokens = [t for t in re.split(r"[|,\n\r]+", raw) if t.strip()]
+    out, seen = [], set()
+    for token in tokens:
+        token = token.strip().strip('"')
+        if not token:
+            continue
+        wid = checked_id(token, WID_RE)  # IdentityError names token
+        if wid not in seen:
+            seen.add(wid)
+            out.append(wid)
+    return out
+
+
+def pool_degrees(layer1, layer2):
+    """Merge two candidate pools {wid: {"anchors": set, "cited_by_count",
+    "publication_year"}} by unioning anchor sets. Scalar fields keep
+    first pool's value (layer 1 wins)."""
+    merged = {}
+    for pool in (layer1, layer2):
+        for wid, info in (pool or {}).items():
+            if wid not in merged:
+                merged[wid] = {"anchors": set(info.get("anchors") or ()),
+                               "cited_by_count": info.get("cited_by_count") or 0,
+                               "publication_year": info.get("publication_year")}
+            else:
+                merged[wid]["anchors"] |= set(info.get("anchors") or ())
+    return merged
+
+
+def rank_candidates(pool):
+    """Rank candidate pool deterministically: pool degree (anchor count)
+    desc, cited_by_count desc, publication_year desc (None last), W-id asc.
+    Output rows: {"id", "degree", "cited_by_count", "publication_year",
+    "anchors": sorted list}."""
+    rows = []
+    for wid, info in (pool or {}).items():
+        anchors = sorted(info.get("anchors") or ())
+        rows.append({"id": wid, "degree": len(anchors),
+                     "cited_by_count": info.get("cited_by_count") or 0,
+                     "publication_year": info.get("publication_year"),
+                     "anchors": anchors})
+    rows.sort(key=lambda r: (-r["degree"], -r["cited_by_count"],
+                             -(r["publication_year"] or -1), r["id"]))
+    return rows
 
 
 def warn_keyless(call_type, api_key):

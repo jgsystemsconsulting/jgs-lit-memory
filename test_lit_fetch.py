@@ -1311,6 +1311,14 @@ def test_url_builders():
     q = urllib.parse.parse_qs(urllib.parse.urlparse(u4).query)
     assert q["search"] == ["Graphs and Edges"]
     assert q["per-page"] == ["5"]
+    u5 = lit_fetch.cites_filter_url("W1111111111", None)
+    q5 = urllib.parse.parse_qs(urllib.parse.urlparse(u5).query)
+    assert q5["filter"] == ["cites:W1111111111"]
+    assert q5["per-page"] == ["100"]
+    assert "cursor" not in q5
+    u6 = lit_fetch.cites_filter_url("W1111111111", "KEY", cursor="abc123")
+    q6 = urllib.parse.parse_qs(urllib.parse.urlparse(u6).query)
+    assert q6["cursor"] == ["abc123"] and q6["api_key"] == ["KEY"]
 
 
 def test_parse_envelope():
@@ -3105,6 +3113,41 @@ def test_audit_allow_pending():
         assert "pending_allowed=1" in text
 
 
+def test_harvest_ranking():
+    pool = {
+        "W2": {"anchors": {"W1"}, "cited_by_count": 50, "publication_year": 2020},
+        "W1": {"anchors": {"W1", "W9"}, "cited_by_count": 5, "publication_year": 2015},
+        "W3": {"anchors": {"W9"}, "cited_by_count": 50, "publication_year": 2024},
+        "W4": {"anchors": {"W9"}, "cited_by_count": 50, "publication_year": 2024},
+        "W5": {"anchors": {"W9"}, "cited_by_count": 50, "publication_year": None},
+    }
+    ranked = lit_fetch.rank_candidates(pool)
+    assert [r["id"] for r in ranked] == ["W1", "W3", "W4", "W2", "W5"]
+    assert ranked[0] == {"id": "W1", "degree": 2, "cited_by_count": 5,
+                         "publication_year": 2015, "anchors": ["W1", "W9"]}
+    assert ranked[0]["anchors"] == ["W1", "W9"]
+    merged = lit_fetch.pool_degrees(
+        {"W2": {"anchors": {"W1"}, "cited_by_count": 50, "publication_year": 2020}},
+        {"W2": {"anchors": {"W9"}, "cited_by_count": 50, "publication_year": 2020},
+         "W7": {"anchors": {"W9"}, "cited_by_count": 1, "publication_year": 2021}})
+    assert merged["W2"]["anchors"] == {"W1", "W9"}
+    assert merged["W7"]["anchors"] == {"W9"}
+
+
+def test_harvest_input_parsing():
+    assert lit_fetch.parse_anchor_file('["W1", "https://openalex.org/W2"]') == ["W1", "W2"]
+    assert lit_fetch.parse_anchor_file('{"anchors": ["W1"]}') == ["W1"]
+    assert lit_fetch.parse_anchor_file("W1|W2") == ["W1", "W2"]
+    assert lit_fetch.parse_anchor_file("W1\nW2\n") == ["W1", "W2"]
+    assert lit_fetch.parse_anchor_file('"W1","W1"') == ["W1"]
+    for bad, token in (('["W1", "oops"]', "oops"), ("W1|nope|x", "nope")):
+        try:
+            lit_fetch.parse_anchor_file(bad)
+            raise AssertionError("expected IdentityError " + bad)
+        except lit_fetch.IdentityError as exc:
+            assert token in str(exc)
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -3212,6 +3255,8 @@ CHECKS = [
     test_malformed_envelope_rows_do_not_crash,
     test_batch_survives_malformed_chunk,
     test_audit_allow_pending,
+    test_harvest_ranking,
+    test_harvest_input_parsing,
 ]
 
 
