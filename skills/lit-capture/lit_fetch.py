@@ -1488,8 +1488,11 @@ def verb_ids(raw_ids, lit_dir, api_key, seed_flag, run):
 
 def _harvest_layer1(anchors, api_key):
     """Pool works anchors cite: scalar fields only, fetched in
-    PAGE_SIZE chunks ids filter. Returns {wid: pool-entry}."""
+    PAGE_SIZE chunks ids filter. Returns ({wid: pool-entry}, missing)
+    where missing lists anchor ids absent from the ids response,
+    in chunk order."""
     pool = {}
+    missing = []
     for chunk in chunk_ids(anchors):
         status, headers, body = http_get(ids_filter_url(chunk, api_key))
         by_id = {bare_wid(r["id"]): r for r in parse_envelope(body)
@@ -1497,13 +1500,14 @@ def _harvest_layer1(anchors, api_key):
         for wid in chunk:
             payload = by_id.get(wid)
             if payload is None:
+                missing.append(wid)
                 continue
             for ref in _clean_refs(payload.get("referenced_works")):
                 if ref not in pool:
                     pool[ref] = {"anchors": set(), "cited_by_count": 0,
                                  "publication_year": None}
                 pool[ref]["anchors"].add(wid)
-    return pool
+    return pool, missing
 
 
 def _harvest_scalars(wids, api_key):
@@ -1582,7 +1586,11 @@ def verb_harvest(anchor_path, lit_dir, api_key, run, dry_run=False,
         print("error: --harvest needs one anchor W-id", file=sys.stderr)
         sys.exit(2)
     warn_keyless("harvest", api_key)
-    layer1 = _harvest_layer1(anchors, api_key)
+    layer1, missing = _harvest_layer1(anchors, api_key)
+    if missing:
+        print("error: anchor(s) not found: " + ",".join(missing),
+              file=sys.stderr)
+        sys.exit(2)
     scalars = _harvest_scalars(layer1.keys(), api_key)
     for wid, info in layer1.items():
         row = scalars.get(wid)

@@ -3227,16 +3227,104 @@ def test_harvest_apply_writes_seeds():
         anchor_file = pathlib.Path(tmp) / "anchors.json"
         anchor_file.write_text("W11|W12", encoding="utf-8")
         seen = []
-        with fake_http(_harvest_handler(seen)):
-            run = lit_fetch.Run()
-            with contextlib.redirect_stdout(io.StringIO()):
-                rc = lit_fetch.verb_harvest(str(anchor_file), lit, "KEY", run)
-        assert rc == 0, run.summary()
-        for wid in ("W21", "W22", "W23", "W24"):
-            rec = json.loads((lit / "papers" / (wid + ".json")).read_text(encoding="utf-8"))
-            assert rec["seed"] is True and rec["source"] == "harvest", rec
+        base = _harvest_handler(seen)
+        state = {"cites_done": False, "apply_calls": []}
+
+        def handler(url):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            filt = q.get("filter", [""])[0]
+            if filt.startswith("cites:W12"):
+                state["cites_done"] = True
+            ids = filt.split(":", 1)[1].split("|") if filt.startswith(
+                "ids.openalex:") else []
+            # Scalar pass also fetches candidate ids (before cites), so
+            # flag only the first ids call after cites pages: the first
+            # apply chunk. Anchor/scalar fetches keep normal headers.
+            if (state["cites_done"] and ids and all(
+                    i in ("W21", "W22", "W23", "W24") for i in ids)):
+                state["apply_calls"].append(url)
+                if len(state["apply_calls"]) == 1:
+                    status, _headers, body = base(url)
+                    return status, {"x-ratelimit-remaining": "0"}, body
+            return base(url)
+
+        # One id per chunk so a second apply chunk would be observable.
+        real_chunk = lit_fetch.chunk_ids
+        lit_fetch.chunk_ids = lambda ids, size=100: real_chunk(ids, 1)
+        try:
+            with fake_http(handler):
+                run = lit_fetch.Run()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = lit_fetch.verb_harvest(str(anchor_file), lit,
+                                                 "KEY", run)
+        finally:
+            lit_fetch.chunk_ids = real_chunk
+        # Budget abort on first apply chunk: failure exit, first chunk stand.
+        assert rc == 1, run.summary()
+        assert run.failed == 1
+        assert "budget" in run.failures[0][0] + run.failures[0][1]
+        rec = json.loads((lit / "papers" / "W22.json").read_text(encoding="utf-8"))
+        assert rec["seed"] is True and rec["source"] == "harvest", rec
+        for wid in ("W23", "W21", "W24"):
+            assert not (lit / "papers" / (wid + ".json")).exists(), wid
         # anchors themselves not captured harvest apply
         assert not (lit / "papers" / "W11.json").exists()
+        # No further apply chunk requested after abort: exactly one
+        # candidate-ids filter call in the handler call list after the
+        # last cites page (apply phase).
+        assert len(state["apply_calls"]) == 1, state["apply_calls"]
+        filters = []
+        for url in seen:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            filters.append(q.get("filter", [""])[0])
+        last_cites = max(i for i, f in enumerate(filters)
+                         if f.startswith("cites:W12"))
+        apply_seen = []
+        for filt in filters[last_cites + 1:]:
+            ids = filt.split(":", 1)[1].split("|") if filt.startswith(
+                "ids.openalex:") else []
+            if ids and all(i in ("W21", "W22", "W23", "W24") for i in ids):
+                apply_seen.append(filt)
+        assert len(apply_seen) == 1, filters
+
+
+def test_harvest_missing_anchor_fails_loud():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        anchor_file = pathlib.Path(tmp) / "anchors.json"
+        # One good anchor plus one well-formed W-id absent from handler table.
+        anchor_file.write_text("W11|W9999999999", encoding="utf-8")
+        seen = []
+        out_path = pathlib.Path(tmp) / "candidates.json"
+        err = io.StringIO()
+        base = _harvest_handler(seen)
+
+        def handler(url):
+            status, headers, body = base(url)
+            # Shared handler fallback invents payload for any unknown id;
+            # drop W9999999999 so anchor is genuinely absent.
+            if "ids.openalex" in url and "W9999999999" in url:
+                data = json.loads(body)
+                data["results"] = [
+                    r for r in data.get("results", [])
+                    if not r.get("id", "").endswith("W9999999999")]
+                body = json.dumps(data)
+            return status, headers, body
+
+        with fake_http(handler):
+            run = lit_fetch.Run()
+            try:
+                with contextlib.redirect_stderr(err), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    lit_fetch.verb_harvest(str(anchor_file), lit, "KEY", run,
+                                           dry_run=True, out_path=str(out_path))
+            except SystemExit as exc:
+                assert exc.code == 2
+            else:
+                raise AssertionError("missing anchor did not exit")
+        assert "W9999999999" in err.getvalue(), err.getvalue()
+        assert not out_path.exists()
+        assert not lit.exists() or not list(lit.rglob("*.json"))
 
 
 def test_harvest_bad_anchor_writes_nothing():
@@ -3369,6 +3457,7 @@ CHECKS = [
     test_harvest_input_parsing,
     test_harvest_dry_run_writes_nothing,
     test_harvest_apply_writes_seeds,
+    test_harvest_missing_anchor_fails_loud,
     test_harvest_bad_anchor_writes_nothing,
 ]
 
