@@ -1551,8 +1551,8 @@ def _harvest_layer2(anchors, api_key, per_anchor_cap):
 def verb_harvest(anchor_path, lit_dir, api_key, run, dry_run=False,
                  out_path=None, limit=HARVEST_DEFAULT_LIMIT,
                  per_anchor_cap=HARVEST_PER_ANCHOR_CAP):
-    """Two-layer anchor snowball. Layer 1: works anchors cite stored
-    referenced_works, fetched here). Layer 2: works citing anchors via
+    """Two-layer anchor snowball. Layer 1: works anchors cite
+    referenced_works, fetched fresh here). Layer 2: works citing anchors via
     OpenAlex cites filter, cursor paged, capped per anchor. Ranking:
     pool degree desc, cited_by_count desc, publication year desc, W-id asc.
 
@@ -1610,7 +1610,7 @@ def verb_harvest(anchor_path, lit_dir, api_key, run, dry_run=False,
                 run.fail("harvest budget exhausted",
                          "completed writes stand; re-run resume")
                 print("budget exhausted; completed writes stand")
-                break
+                return 1
     return 0 if run.failed == 0 else 1
 
 
@@ -2142,10 +2142,10 @@ def build_parser():
     p.add_argument("--year", help="year disambiguator for --title/--arxiv")
     p.add_argument("--ids", help='pipe-separated W-ids, e.g. "W123|W456"')
     p.add_argument("--harvest", metavar="FILE",
-                   help="anchor W-id file (JSON list or pipe-separated); two-layer snowball")
+                   help="anchor W-id file (JSON list or pipe-separated); two-layer snowball. Ranking: pool degree desc, cited_by_count desc, year desc, W-id asc")
     p.add_argument("--dry-run", action="store_true",
                    help="with --harvest: write ranked candidates only, no .lit writes")
-    p.add_argument("--out", help="candidates JSON path --harvest --dry-run (default candidates.json)")
+    p.add_argument("--out", help="candidates JSON path for --harvest --dry-run (default candidates.json)")
     p.add_argument("--limit", type=int, default=HARVEST_DEFAULT_LIMIT,
                    help="with --harvest apply: max seeds write (default 300)")
     p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
@@ -2237,7 +2237,7 @@ def validate_verb(args, verb):
         sys.exit(2)
     if verb != "harvest" and (args.dry_run or args.out is not None
                               or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP):
-        print("error: --dry-run/--out/--limit/--per-anchor-cap need --harvest",
+        print("error: --dry-run/--out/--per-anchor-cap need --harvest",
               file=sys.stderr)
         sys.exit(2)
 
@@ -2287,10 +2287,10 @@ def main(argv=None):
         elif verb == "ids":
             verb_ids(args.ids, lit_dir, api_key, args.seed, run)
         elif verb == "harvest":
-            return verb_harvest(args.harvest, lit_dir, api_key, run,
-                                dry_run=args.dry_run, out_path=args.out,
-                                limit=args.limit,
-                                per_anchor_cap=args.per_anchor_cap)
+            verb_harvest(args.harvest, lit_dir, api_key, run,
+                         dry_run=args.dry_run, out_path=args.out,
+                         limit=args.limit,
+                         per_anchor_cap=args.per_anchor_cap)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":
