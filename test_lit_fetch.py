@@ -3052,6 +3052,38 @@ def test_merge_keeper_self_link_scrubbed():
             assert lit_fetch.verb_audit(lit) == 0
 
 
+def test_audit_allow_pending():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit_fetch.ensure_corpus(lit)
+        for wid in ("W1", "W2", "W3"):
+            rec = lit_fetch.normalize_work(make_payload(wid), seed=True, source="t")
+            lit_fetch.write_record(rec, lit)
+        write_brief_file(lit, "W1", lit_fetch.new_brief("W1"))
+        write_brief_file(lit, "W2", _ready_brief("W2", related_in_corpus=[
+            {"id": "W1", "note": "n"}]))
+        # W3: no brief file at all.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit) == 1
+        assert "pending_allowed" not in out.getvalue()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit, allow_pending=True) == 1
+        text = out.getvalue()
+        assert "FAIL W1" not in text
+        assert "FAIL W3: no brief" in text
+        assert "pending_allowed=1" in text
+        assert "audit papers=3 failing=1 inbox=0" in text
+        # pending stub + clean ready brief passes tiered; strict still fails.
+        write_brief_file(lit, "W3", _ready_brief("W3", related_in_corpus=[
+            {"id": "W1", "note": "n"}]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_audit(lit, allow_pending=True) == 0
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert lit_fetch.verb_audit(lit) == 1
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -3158,6 +3190,7 @@ CHECKS = [
     test_corpus_keys_skips_corrupt_and_idless_papers,
     test_malformed_envelope_rows_do_not_crash,
     test_batch_survives_malformed_chunk,
+    test_audit_allow_pending,
 ]
 
 

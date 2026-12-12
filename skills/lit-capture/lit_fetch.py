@@ -1795,11 +1795,15 @@ def audit_problems(paper, brief, dup_of=None, held=None):
         problems.append("duplicate title of {0}; merge with --merge".format(dup_of))
     return problems
 
-def verb_audit(lit_dir):
+def verb_audit(lit_dir, allow_pending=False):
     """Quality gate over the whole corpus. Prints one FAIL line per problem,
-    then a summary. Returns 1 when any paper fails or the inbox is not empty."""
+    then a summary. Returns 1 when any paper fails or the inbox is not empty.
+    With allow_pending, a stored pending stub brief counts as allowed instead
+    of failing; missing briefs, unreadable files, duplicates, partial/ready
+    problems, and inbox entries still fail."""
     papers_dir = Path(lit_dir) / "papers"
     first, bad = {}, 0
+    pending_allowed = 0
     paths = sorted(papers_dir.glob("*.json")) if papers_dir.is_dir() else []
     held = {p.stem for p in paths}
     for p in paths:
@@ -1827,6 +1831,10 @@ def verb_audit(lit_dir):
                 print("FAIL {0}: unreadable brief json".format(p.stem))
                 bad += 1
                 continue
+        if allow_pending and brief is not None and brief.get("status") == "pending" \
+                and not dup_of:
+            pending_allowed += 1
+            continue
         problems = audit_problems(paper, brief, dup_of, held)
         for problem in problems:
             print("FAIL {0}: {1}".format(p.stem, problem))
@@ -1834,7 +1842,11 @@ def verb_audit(lit_dir):
     inbox = count_inbox(lit_dir)
     if inbox:
         print("FAIL inbox: {0} entries pending".format(inbox))
-    print("audit papers={0} failing={1} inbox={2}".format(len(paths), bad, inbox))
+    if allow_pending:
+        print("audit papers={0} failing={1} inbox={2} pending_allowed={3}".format(
+            len(paths), bad, inbox, pending_allowed))
+    else:
+        print("audit papers={0} failing={1} inbox={2}".format(len(paths), bad, inbox))
     return 1 if bad or inbox else 0
 
 def verb_merge(lit_dir, raw_old, raw_new):
@@ -1934,6 +1946,8 @@ def build_parser():
                    help="reset the --id brief agent shell to pending")
     p.add_argument("--audit", action="store_true",
                    help="quality gate: every brief complete, no duplicates, empty inbox")
+    p.add_argument("--allow-pending", action="store_true",
+                   help="with --audit: count pending brief stubs, do not fail on them")
     p.add_argument("--merge", metavar="W-ID",
                    help="fold this duplicate record into --into")
     p.add_argument("--into", metavar="W-ID", help="kept record for --merge")
@@ -2065,7 +2079,7 @@ def main(argv=None):
         elif verb == "brief_restub":
             return verb_brief_restub(lit_dir, args.id)
         elif verb == "audit":
-            return verb_audit(lit_dir)
+            return verb_audit(lit_dir, allow_pending=args.allow_pending)
         elif verb == "merge":
             return verb_merge(lit_dir, args.merge, args.into)
     except BudgetExhausted:
