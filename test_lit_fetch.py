@@ -3082,6 +3082,27 @@ def test_audit_allow_pending():
             assert lit_fetch.verb_audit(lit, allow_pending=True) == 0
         with contextlib.redirect_stdout(io.StringIO()):
             assert lit_fetch.verb_audit(lit) == 1
+        # Non-empty inbox still fails allow-pending mode.
+        (lit / "inbox.jsonl").write_text('{"ref": "W9"}\n', encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit, allow_pending=True) == 1
+        assert "FAIL inbox: 1 entries pending" in out.getvalue()
+        (lit / "inbox.jsonl").unlink()
+        # Duplicate title still fails allow-pending mode: W2 record rewritten
+        # with W1's title, brief replaced by a pending stub, so only the
+        # not-dup_of guard keeps the fast-path from swallowing it.
+        rec_w1 = json.loads((lit / "papers" / "W1.json").read_text(encoding="utf-8"))
+        rec_w2 = json.loads((lit / "papers" / "W2.json").read_text(encoding="utf-8"))
+        rec_w2["display_name"] = rec_w1["display_name"]
+        lit_fetch.write_record(rec_w2, lit)
+        write_brief_file(lit, "W2", lit_fetch.new_brief("W2"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert lit_fetch.verb_audit(lit, allow_pending=True) == 1
+        text = out.getvalue()
+        assert "FAIL W2: duplicate title of W1" in text
+        assert "pending_allowed=1" in text
 
 
 CHECKS = [
