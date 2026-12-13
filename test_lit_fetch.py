@@ -1218,7 +1218,7 @@ def envelope(records):
 
 
 REAL_HTTP_GET = lit_fetch.http_get
-REAL_URLOPEN = lit_fetch.urllib.request.urlopen
+REAL_URLOPEN = lit_fetch._urlopen
 
 
 @contextlib.contextmanager
@@ -1242,10 +1242,10 @@ def fake_http(handler):
 
 @contextlib.contextmanager
 def fake_urlopen(handler):
-    """Patch urllib.request.urlopen UNDER the real lit_fetch.http_get, for
+    """Patch lit_fetch._urlopen UNDER the real lit_fetch.http_get, for
     tests that exercise retry/backoff logic itself. handler(url) returns
     (status, headers, body_text), or that triple plus a final URL, or raises.
-    A 3-tuple uses the request URL as geturl(). Restores http_get and urlopen
+    A 3-tuple uses the request URL as geturl(). Restores http_get and _urlopen
     on exit. Yields the seen-URLs list."""
     calls = []
 
@@ -1279,14 +1279,14 @@ def fake_urlopen(handler):
         return FakeResp(status, headers, body, final)
 
     prev_http = lit_fetch.http_get
-    prev_urlopen = lit_fetch.urllib.request.urlopen
+    prev_urlopen = lit_fetch._urlopen
     lit_fetch.http_get = REAL_HTTP_GET
-    lit_fetch.urllib.request.urlopen = urlopen
+    lit_fetch._urlopen = urlopen
     try:
         yield calls
     finally:
         lit_fetch.http_get = prev_http
-        lit_fetch.urllib.request.urlopen = prev_urlopen
+        lit_fetch._urlopen = prev_urlopen
 
 
 # ---------------------------------------------------------------------------

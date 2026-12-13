@@ -1635,6 +1635,10 @@ def _assert_openalex(url):
         raise urllib.error.URLError("rejected URL: " + safe)
 
 
+def _urlopen(req, timeout):
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def http_get(url, timeout=TIMEOUT):
     """GET a URL. Returns (status, headers, body_text).
 
@@ -1649,7 +1653,7 @@ def http_get(url, timeout=TIMEOUT):
     for attempt in range(MAX_ATTEMPTS):
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _urlopen(req, timeout) as resp:
                 _assert_openalex(resp.geturl())
                 body = resp.read().decode("utf-8")
                 headers = {k.lower(): v for k, v in resp.headers.items()}
