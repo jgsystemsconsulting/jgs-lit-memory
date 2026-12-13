@@ -1973,6 +1973,351 @@ def openalex_search(query, filters, api_key, limit):
     return candidates, dropped, count
 
 
+# ---------------------------------------------------------------------------
+# F2 Crossref and Europe PMC adapters (--search)
+# ---------------------------------------------------------------------------
+
+def _phrase_list(phrases):
+    """Include phrases as a clean list: embedded double quotes stripped,
+    blank and non-string entries dropped."""
+    if isinstance(phrases, str):
+        phrases = [phrases]
+    cleaned = []
+    for phrase in _list_or_empty(phrases):
+        if isinstance(phrase, str):
+            text = phrase.replace('"', "").strip()
+            if text:
+                cleaned.append(text)
+    return cleaned
+
+
+def crossref_search_url(phrases, year_from, year_to, rows, cursor):
+    """Crossref --search URL. cursor None omits the cursor param (count call)."""
+    params = {"query.bibliographic": " ".join(_phrase_list(phrases)),
+              "rows": str(rows),
+              "select": ("DOI,title,author,published,license,URL,abstract,"
+                         "link,type")}
+    filters = []
+    if year_from:
+        filters.append("from-pub-date:{0}-01-01".format(year_from))
+    if year_to:
+        filters.append("until-pub-date:{0}-12-31".format(year_to))
+    if filters:
+        params["filter"] = ",".join(filters)
+    if cursor is not None:
+        params["cursor"] = cursor
+    return "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
+
+
+def crossref_notes(languages, boundary):
+    """Spec Crossref notes for the count line and search file (Task 5)."""
+    notes = ["relevance-ranked bag-of-words; count includes any-term matches"]
+    if languages:
+        notes.append("language filter not applied")
+    if boundary:
+        notes.append("scheme boundary not applied")
+    return notes
+
+
+def _crossref_headers():
+    """Polite-pool User-Agent when CROSSREF_MAILTO set; one stderr note
+    line and the default UA otherwise. The address never enters a URL."""
+    mailto = os.environ.get("CROSSREF_MAILTO")
+    if mailto:
+        return {"User-Agent": "lit_fetch/1.0 (jgs-lit-memory; mailto:{0})".format(mailto)}
+    print("note: crossref without CROSSREF_MAILTO; using public pool",
+          file=sys.stderr)
+    return None
+
+
+def normalize_crossref_candidate(payload, query, rank):
+    """One Crossref --search hit -> closed candidate, or None (dropped)."""
+    if not isinstance(payload, dict):
+        return None
+    native_id = bare_doi(payload.get("DOI"))
+    if native_id is None:
+        return None
+    titles = payload.get("title")
+    if isinstance(titles, (list, tuple)):
+        title = titles[0] if titles else None
+    else:
+        title = titles
+    authors = []
+    for entry in _list_or_empty(payload.get("author")):
+        if not isinstance(entry, dict):
+            continue
+        family = entry.get("family")
+        if isinstance(family, str) and family.strip():
+            given = entry.get("given")
+            parts = [given, family] if isinstance(given, str) and given.strip() else [family]
+            name = " ".join(" ".join(parts).split())
+        else:
+            raw_name = entry.get("name")
+            name = " ".join(raw_name.split()) if isinstance(raw_name, str) else ""
+        if name:
+            authors.append(name)
+    year = None
+    published = payload.get("published")
+    if isinstance(published, dict):
+        parts = published.get("date-parts")
+        if isinstance(parts, (list, tuple)) and parts:
+            first = parts[0]
+            if isinstance(first, (list, tuple)) and first:
+                year = first[0]
+    licences = []
+    is_oa = None
+    for entry in _list_or_empty(payload.get("license")):
+        if not isinstance(entry, dict):
+            continue
+        licences.append({"licence": entry.get("URL"),
+                         "applies_to": entry.get("content-version"),
+                         "delay_days": entry.get("delay-in-days")})
+        url = entry.get("URL")
+        if isinstance(url, str) and "creativecommons.org" in url:
+            is_oa = True
+    full_text_urls = []
+    for entry in _list_or_empty(payload.get("link")):
+        if not isinstance(entry, dict):
+            continue
+        content_type = entry.get("content-type")
+        kind = ("pdf" if isinstance(content_type, str)
+                and content_type.lower() == "application/pdf" else "unknown")
+        full_text_urls.append({"url": entry.get("URL"), "kind": kind,
+                               "open": None})
+    return make_candidate(
+        "crossref", native_id, query, rank,
+        ids={"doi": native_id, "openalex": None, "arxiv": None,
+             "pmid": None, "pmcid": None, "s2": None},
+        title=title, authors=authors, year=year, language=None,
+        abstract=payload.get("abstract"),
+        oa={"is_oa": is_oa, "oa_url": None},
+        licences=licences, full_text_urls=full_text_urls,
+        source_url=payload.get("URL"))
+
+
+def crossref_search(phrases, year_from, year_to, limit):
+    """Fetch Crossref --search pages; returns (candidates, dropped, count).
+
+    Stops at limit or a short page (fewer items than rows); count is the
+    first page message.total-results.
+    """
+    rows = min(limit, 1000)
+    headers = _crossref_headers()
+    query = " ".join(_phrase_list(phrases))
+    candidates, dropped, cursor, count = [], 0, "*", None
+    rank_offset = 0
+    while len(candidates) < limit:
+        url = crossref_search_url(phrases, year_from, year_to, rows, cursor)
+        status, resp_headers, body = http_get(url, headers=headers)
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict):
+            break
+        message = envelope.get("message")
+        if not isinstance(message, dict):
+            message = {}
+        if count is None:
+            count = message.get("total-results")
+        page = message.get("items")
+        if not isinstance(page, list):
+            break
+        if not page:
+            break
+        room = limit - len(candidates)
+        page_candidates, page_dropped = normalize_candidates(
+            page[:room], normalize_crossref_candidate, query,
+            rank_offset=rank_offset)
+        candidates.extend(page_candidates)
+        dropped += page_dropped
+        rank_offset += len(page)
+        next_cursor = message.get("next-cursor")
+        if len(page) < rows or not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return candidates, dropped, count
+
+
+def crossref_count(phrases, year_from, year_to):
+    """Crossref count call (rows=0, no cursor); returns total-results."""
+    url = crossref_search_url(phrases, year_from, year_to, 0, None)
+    status, headers, body = http_get(url, headers=_crossref_headers())
+    envelope = json.loads(body)
+    if not isinstance(envelope, dict):
+        return None
+    message = envelope.get("message")
+    if not isinstance(message, dict):
+        return None
+    return message.get("total-results")
+
+
+def _europepmc_query(phrases, year_from, year_to):
+    """Translated Europe PMC query: quoted phrases OR-joined, PUB_YEAR
+    clause only when a year bound is set."""
+    query = "(" + " OR ".join(
+        '"{0}"'.format(phrase) for phrase in _phrase_list(phrases)) + ")"
+    if year_from or year_to:
+        query += " AND PUB_YEAR:[{0} TO {1}]".format(year_from or "*",
+                                                     year_to or "*")
+    return query
+
+
+def europepmc_search_url(phrases, year_from, year_to, page_size, cursor_mark,
+                         result_type="core"):
+    """Europe PMC --search URL. cursor_mark None omits it (count call)."""
+    params = {"query": _europepmc_query(phrases, year_from, year_to),
+              "format": "json", "resultType": result_type,
+              "pageSize": str(page_size)}
+    if cursor_mark is not None:
+        params["cursorMark"] = cursor_mark
+    return ("https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+            + urllib.parse.urlencode(params))
+
+
+def europepmc_notes(languages, boundary):
+    """Spec Europe PMC notes for the count line and search file (Task 5)."""
+    notes = []
+    if languages:
+        notes.append("language filter not applied")
+    if boundary:
+        notes.append("scheme boundary not applied")
+    return notes
+
+
+def _candidate_id_text(value):
+    """Id value as text: strings pass, ints stringify, the rest is None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _europepmc_authors(payload):
+    """fullName over authorList.author, else authorString split on ', '
+    with the trailing full stop removed."""
+    author_list = payload.get("authorList")
+    authors = []
+    if isinstance(author_list, dict):
+        for entry in _list_or_empty(author_list.get("author")):
+            if isinstance(entry, dict):
+                name = entry.get("fullName")
+                if isinstance(name, str) and name.strip():
+                    authors.append(" ".join(name.split()))
+    if authors:
+        return authors
+    author_string = payload.get("authorString")
+    if not isinstance(author_string, str):
+        return []
+    text = author_string.strip()
+    if text.endswith("."):
+        text = text[:-1].strip()
+    return [" ".join(part.split()) for part in text.split(", ") if part.strip()]
+
+
+def normalize_europepmc_candidate(payload, query, rank):
+    """One Europe PMC --search hit -> closed candidate, or None (dropped)."""
+    if not isinstance(payload, dict):
+        return None
+    source_value = payload.get("source")
+    id_value = _candidate_id_text(payload.get("id"))
+    if not (isinstance(source_value, str) and source_value.strip()
+            and id_value is not None and id_value.strip()):
+        return None
+    source_value = source_value.strip()
+    id_value = id_value.strip()
+    native_id = "{0}:{1}".format(source_value, id_value)
+    raw_oa = payload.get("isOpenAccess")
+    is_oa = True if raw_oa == "Y" else False if raw_oa == "N" else None
+    full_text_list = payload.get("fullTextUrlList")
+    ft_entries = []
+    if isinstance(full_text_list, dict):
+        ft_entries = [entry for entry in _list_or_empty(
+            full_text_list.get("fullTextUrl")) if isinstance(entry, dict)]
+    oa_url = None
+    full_text_urls = []
+    for entry in ft_entries:
+        url = entry.get("url")
+        availability = entry.get("availabilityCode")
+        if (oa_url is None and availability == "OA"
+                and isinstance(url, str) and url):
+            oa_url = url
+        style = entry.get("documentStyle")
+        style = style.lower() if isinstance(style, str) else ""
+        kind = {"pdf": "pdf", "html": "html", "doi": "landing"}.get(
+            style, "unknown")
+        open_value = (True if availability == "OA"
+                      else False if availability == "S" else None)
+        full_text_urls.append({"url": url, "kind": kind, "open": open_value})
+    licence = payload.get("license")
+    licences = []
+    if isinstance(licence, str) and licence:
+        licences.append({"licence": licence, "applies_to": None,
+                         "delay_days": None})
+    return make_candidate(
+        "europepmc", native_id, query, rank,
+        ids={"doi": bare_doi(payload.get("doi")), "openalex": None,
+             "arxiv": None, "pmid": _candidate_id_text(payload.get("pmid")),
+             "pmcid": _candidate_id_text(payload.get("pmcid")), "s2": None},
+        title=payload.get("title"), authors=_europepmc_authors(payload),
+        year=payload.get("pubYear"), language=payload.get("language"),
+        abstract=payload.get("abstractText"),
+        oa={"is_oa": is_oa, "oa_url": oa_url},
+        licences=licences, full_text_urls=full_text_urls,
+        source_url="https://europepmc.org/article/{0}/{1}".format(
+            source_value, id_value))
+
+
+def europepmc_search(phrases, year_from, year_to, limit):
+    """Fetch Europe PMC --search pages; returns (candidates, dropped, count).
+
+    Stops at limit, an empty result list, or a repeated nextCursorMark;
+    count is the first page hitCount.
+    """
+    page_size = min(limit, 1000)
+    query = _europepmc_query(phrases, year_from, year_to)
+    candidates, dropped, cursor_mark, count = [], 0, "*", None
+    rank_offset = 0
+    while len(candidates) < limit:
+        url = europepmc_search_url(phrases, year_from, year_to, page_size,
+                                   cursor_mark)
+        status, headers, body = http_get(url)
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict):
+            break
+        if count is None:
+            count = envelope.get("hitCount")
+        result_list = envelope.get("resultList")
+        if not isinstance(result_list, dict):
+            result_list = {}
+        page = result_list.get("result")
+        if not isinstance(page, list):
+            break
+        if not page:
+            break
+        room = limit - len(candidates)
+        page_candidates, page_dropped = normalize_candidates(
+            page[:room], normalize_europepmc_candidate, query,
+            rank_offset=rank_offset)
+        candidates.extend(page_candidates)
+        dropped += page_dropped
+        rank_offset += len(page)
+        next_mark = envelope.get("nextCursorMark")
+        if not next_mark or next_mark == cursor_mark:
+            break
+        cursor_mark = next_mark
+    return candidates, dropped, count
+
+
+def europepmc_count(phrases, year_from, year_to):
+    """Europe PMC count call (resultType=idlist, pageSize=1); returns hitCount."""
+    url = europepmc_search_url(phrases, year_from, year_to, 1, None,
+                               result_type="idlist")
+    status, headers, body = http_get(url)
+    envelope = json.loads(body)
+    if not isinstance(envelope, dict):
+        return None
+    return envelope.get("hitCount")
+
+
 def parse_envelope(body):
     """Results list from a list/filter/search envelope
     {"meta": ..., "results": [...]}. A non-object envelope or a
