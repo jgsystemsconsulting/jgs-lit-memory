@@ -153,6 +153,9 @@ Skill index: [SKILLS.md](SKILLS.md).
 
 ## Corpus layout
 
+Data model, field rules, joins, and design rationale:
+[docs/data-architecture.md](docs/data-architecture.md).
+
 `.lit/` lives in the project that produced it and is git-tracked there:
 
 ```

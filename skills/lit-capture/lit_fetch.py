@@ -654,6 +654,8 @@ one by fetching its W-id (pass it to `--ids`).
 
 Analysis briefs live in `briefs/<W-id>.json`, one file per captured paper. The briefs pending and briefs partial rows count the stored status field and are the drain queue. They refresh after a successful capture, merge, `--brief-write`, or `--brief-restub`.
 
+Data architecture (fields, joins, lifecycle, rationale): `docs/data-architecture.md` in the jgs-lit-memory repo (https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/docs/data-architecture.md).
+
 ## Facets (computed at index regeneration)
 
 __FACETS__
