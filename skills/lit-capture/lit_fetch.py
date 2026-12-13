@@ -2612,9 +2612,70 @@ def verb_brief_restub(lit_dir, raw_id):
     return 0
 
 
+def verb_init_protocol(lit_dir, file_path):
+    target = lit_dir / "protocol.json"
+    if target.exists() or target.is_symlink():
+        print("error: {0} exists; edit it and run --protocol-check".format(target),
+              file=sys.stderr)
+        return 1
+    try:
+        with open(file_path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print("error: cannot read payload {0}: {1}".format(file_path, exc),
+              file=sys.stderr)
+        return 1
+    if not isinstance(payload, dict):
+        print("error: cannot read payload {0}: top-level value must be an "
+              "object".format(file_path), file=sys.stderr)
+        return 1
+    resolved = confined_path(lit_dir, "protocol.json")
+    protocol = apply_protocol_defaults(payload)
+    protocol["created"] = now_iso()
+    problems = validate_protocol(protocol)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return 1
+    ensure_corpus(lit_dir)
+    atomic_write(resolved, json.dumps(protocol, indent=2, ensure_ascii=False) + "\n")
+    print("protocol written: {0} (method={1}, standard={2})".format(
+        resolved, protocol.get("method"), protocol.get("reporting_standard")))
+    return 0
+
+
+def verb_protocol_check(lit_dir):
+    target = lit_dir / "protocol.json"
+    if target.is_symlink():
+        print("FAIL protocol: {0} is a symlink".format(target))
+        return 1
+    if not target.exists():
+        print("FAIL protocol: no protocol.json under {0}".format(lit_dir))
+        return 1
+    try:
+        resolved = confined_path(lit_dir, "protocol.json")
+    except ValueError as exc:
+        print("FAIL protocol: {0}".format(exc))
+        return 1
+    try:
+        with open(resolved, encoding="utf-8") as fh:
+            protocol = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print("FAIL protocol: {0}".format(exc))
+        return 1
+    problems = validate_protocol(protocol)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return 1
+    print("OK protocol")
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
-              "brief_write", "brief_restub", "audit", "merge", "harvest")
+              "brief_write", "brief_restub", "audit", "merge", "harvest",
+              "init_protocol", "protocol_check")
 
 
 def build_parser():
@@ -2657,8 +2718,13 @@ def build_parser():
     p.add_argument("--merge", metavar="W-ID",
                    help="fold this duplicate record into --into")
     p.add_argument("--into", metavar="W-ID", help="kept record for --merge")
+    p.add_argument("--init-protocol", action="store_true",
+                   help="initialize the review protocol from the --file payload")
+    p.add_argument("--protocol-check", action="store_true",
+                   help="validate the existing review protocol")
     p.add_argument("--id", help="W-id target of --brief-write/--brief-restub")
-    p.add_argument("--file", help="brief payload JSON path for --brief-write")
+    p.add_argument("--file", help="payload JSON path for --brief-write "
+                                  "and --init-protocol")
     p.add_argument("--human", action="store_true",
                    help="--brief-write also replaces the human block from the payload")
     p.add_argument("--dir", default=".lit", help="corpus root (default .lit)")
@@ -2682,7 +2748,7 @@ def pick_verb(args):
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
               "--ids/--harvest/--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
-              "--audit/--merge",
+              "--audit/--merge/--init-protocol/--protocol-check",
               file=sys.stderr)
         sys.exit(2)
     return names[0]
@@ -2721,6 +2787,9 @@ def validate_verb(args, verb):
             sys.exit(2)
     if verb == "brief_write" and not args.file:
         print("error: --brief-write needs --file <payload.json>", file=sys.stderr)
+        sys.exit(2)
+    if verb == "init_protocol" and not args.file:
+        print("error: --init-protocol needs --file <payload.json>", file=sys.stderr)
         sys.exit(2)
     if verb != "harvest" and (args.dry_run or args.out is not None
                               or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP):
@@ -2798,6 +2867,10 @@ def main(argv=None):
             return verb_audit(lit_dir, allow_pending=args.allow_pending)
         elif verb == "merge":
             return verb_merge(lit_dir, args.merge, args.into)
+        elif verb == "init_protocol":
+            return verb_init_protocol(lit_dir, args.file)
+        elif verb == "protocol_check":
+            return verb_protocol_check(lit_dir)
     except BudgetExhausted:
         print(run.summary())
         print("budget exhausted; completed writes stand")
