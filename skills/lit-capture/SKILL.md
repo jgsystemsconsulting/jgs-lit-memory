@@ -98,6 +98,83 @@ Title searches and batches are budgeted calls; without an API key the script
 warns and draws on the small keyless daily budget. Singleton DOI and W-id
 lookups are free.
 
+## Search and candidates
+
+`--search` runs the sources a valid `protocol.json` declares and
+`--candidates` merges the per-source result files into one
+deduplicated candidate pool. Neither verb writes a paper record, a
+brief, or an inbox entry. A candidate enters the corpus only later
+through an existing capture verb, which resolves the work in OpenAlex
+and keys it on the W-id.
+
+Run the dry run first and show the user the counts before any real
+run:
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --search --dry-run
+```
+
+The dry run prints one count line per selected source and writes
+nothing: no `search/` directory and no log line. A count line reads
+`search <id>: count=<n> limit=<n> query="<q>"`, with `filter=<...>`
+added on OpenAlex and `note=<...>` added where a source could not
+apply the language or scheme boundary filter. The Crossref count is a
+relevance ranked bag of words count and includes any term matches, so
+read it as a search tail size rather than a topic size.
+
+Check the Semantic Scholar key before the real run. A source with no
+`SEMANTIC_SCHOLAR_API_KEY` in the environment prints
+`FAIL semantic_scholar: SEMANTIC_SCHOLAR_API_KEY not set; source skipped`,
+sends no request, and the run exits 1 while other sources still write.
+Name keys only, never values, in chat and docs: `OPENALEX_API_KEY`
+for OpenAlex, `CROSSREF_MAILTO` as the optional Crossref polite pool
+address, and `SEMANTIC_SCHOLAR_API_KEY` for Semantic Scholar. Never
+put a key value in `protocol.json`, a result file, or the log.
+
+The real run writes `search/<id>.json` per source and appends one
+line to `search/log.jsonl`:
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --search [--limit N] [--source <id>]
+```
+
+The default limit is 200 records per source and the maximum is 1000.
+`--source` is repeatable and runs only that declared source. A real
+run prints the count line, then
+`wrote search/<id>.json: fetched=<n> dropped=<d>` per written source.
+Exit 0 means every selected source succeeded. Exit 1 means some
+source printed a `FAIL` line, a declared source was not in
+`protocol.json`, or the protocol itself failed to load. A failed
+source writes nothing for that source and leaves any prior
+`search/<id>.json` untouched. Bad flag shapes exit 2 and fetch and
+write nothing.
+
+Then merge the result files into the candidate pool. This verb makes
+no network call and writes no inbox entries:
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --candidates [--out <path inside --dir>]
+```
+
+Each declared source contributes its `search/<id>.json` in protocol
+order. A missing or unreadable result file prints
+`FAIL <id>: no search results; run --search --source <id>`, that
+source contributes nothing, the pool is still written, and the run
+exits 1. The default pool path is `candidates.json` under `--dir`.
+An `--out` path that resolves outside `--dir` exits 2 before any
+read or write.
+
+Read the report and the pool before promoting anything. The report
+prints one `candidates <id>: fetched=<n>` line per declared source,
+then merged, conflicts, already captured, candidates, unmatched,
+promote, and licence signal counts, then `wrote <path>`. Each
+candidate in `candidates.json` carries a `promote` class (`wid`,
+`doi`, `title`, or `none`) and an inbox grammar `ref` (a bare W-id,
+`doi:<doi>`, `title:<title>`, or `null`). A candidate with no
+OpenAlex id stays in the pool as unmatched. Promote a candidate later
+through the existing capture verb for its class. F2 writes no inbox
+entries itself.
+
 ## When OpenAlex is unavailable
 
 Failure signs: `--check` exits non-zero, the summary reads "budget
@@ -106,7 +183,9 @@ Causes are the spent keyless daily budget, an OpenAlex outage, or no
 network. Completed writes always stand; nothing half-written needs cleanup.
 
 The script never falls back to another metadata source by design: the
-corpus is keyed on canonical OpenAlex W-ids. The fallback is agent work,
+corpus is keyed on canonical OpenAlex W-ids. `--search` is an explicit
+candidate fetch that writes candidates only; it is not a capture
+fallback and no capture verb calls it. The fallback is agent work,
 in this order:
 
 1. Run `--check` to separate "OpenAlex is down" from "today's budget is

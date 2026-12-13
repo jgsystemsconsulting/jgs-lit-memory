@@ -181,6 +181,57 @@ problem and exits 1 when the file is missing, unreadable, invalid
 JSON, or fails validation. Run it before starting a new protocol to
 see whether one already exists, and after every hand edit.
 
+## Search and candidates
+
+`--search` runs the sources declared in a valid `protocol.json` and
+`--candidates` merges the per-source result files into one candidate
+pool. Neither verb writes a paper record, a brief, or an inbox entry.
+Run the dry run first and read the counts before any real run:
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --search --dry-run
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --search [--limit N] [--source <id>]
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --candidates [--out <path inside --dir>]
+```
+
+The dry run prints one `search <id>: count=<n> limit=<n> query="<q>"`
+line per selected source and writes nothing. A real run prints the
+count line, then `wrote search/<id>.json: fetched=<n> dropped=<d>`
+per written source. The default limit is 200 records per source and
+the maximum is 1000. `--source` is repeatable and runs only that
+declared source. Exit 0 means every selected source succeeded.
+Exit 1 means a source printed a `FAIL` line, a named source was not
+declared in `protocol.json`, or the protocol failed to load.
+Bad flag shapes exit 2 and fetch and write nothing.
+
+`--candidates` makes no network call. It reads each declared
+source in protocol order from `search/<id>.json`. A missing or
+unreadable result file prints
+`FAIL <id>: no search results; run --search --source <id>`, that
+source contributes nothing, the pool is still written, and the run
+exits 1. The default pool path is `candidates.json` under `--dir`;
+an `--out` path outside `--dir` exits 2. The report prints one
+`candidates <id>: fetched=<n>` line per declared source, then merged,
+conflicts, already captured, candidates, unmatched, promote, and
+licence signal counts, then `wrote <path>`.
+
+Each candidate carries a `promote` class (`wid`, `doi`, `title`, or
+`none`) and an inbox grammar `ref` (a bare W-id, `doi:<doi>`,
+`title:<title>`, or `null`). A candidate with no OpenAlex id stays
+unmatched in the pool. Promote it later through the existing capture
+verb for its class; F2 writes no inbox entries itself.
+
+Two environment variables support the new sources. `CROSSREF_MAILTO`
+is optional: when set, Crossref requests carry it in the `User-Agent`
+headers for the polite pool and it never appears in a query string;
+when unset, the run proceeds on the public pool and prints one note
+line. `SEMANTIC_SCHOLAR_API_KEY` is required for Semantic Scholar:
+without it the source prints
+`FAIL semantic_scholar: SEMANTIC_SCHOLAR_API_KEY not set; source skipped`,
+sends no request, and the run exits 1 while the other sources
+continue. OpenAlex keeps using `OPENALEX_API_KEY`. Keep key values
+out of `protocol.json`, result files, and the log; name keys only.
+
 ## Limits
 
 - Abstracts come only from `abstract_inverted_index`, are null on roughly 40

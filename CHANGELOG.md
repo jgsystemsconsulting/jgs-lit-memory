@@ -8,6 +8,22 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
 
 ## [Unreleased]
 
+- New `--search` and `--candidates` verbs in `lit_fetch.py`.
+  `--search` runs the sources declared in a valid `protocol.json`,
+  prints one count line per source, and writes `search/<id>.json`
+  plus one append to `search/log.jsonl` per real source run; the
+  `--dry-run` form writes nothing and the default limit is 200 per
+  source (maximum 1000). `--candidates` merges the result files into
+  `candidates.json` under `--dir` with per-source counts, merged,
+  conflict, already captured, unmatched, promote, and licence signal
+  counts, and a `promote` class with an inbox grammar `ref` per
+  candidate. Neither verb writes paper records, briefs, or inbox
+  entries. `CROSSREF_MAILTO` feeds the Crossref polite pool address
+  and `SEMANTIC_SCHOLAR_API_KEY` is required for Semantic Scholar,
+  which sends no request without it. Docs sync in
+  `skills/lit-capture/SKILL.md`, `skills/lit-protocol/SKILL.md`,
+  `docs/skill-usage.md`, and `docs/data-architecture.md`.
+  No version bump.
 - New `lit-protocol` skill. It sets up one machine-readable review
   protocol (`.lit/protocol.json`) per corpus before capture begins.
   The skill ships `SKILL.md` only and runs the shared `lit_fetch.py`

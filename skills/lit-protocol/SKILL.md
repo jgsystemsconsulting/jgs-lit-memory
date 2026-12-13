@@ -104,14 +104,23 @@ skill, then rerun.
    `refresh_days` integer.
 
 4. Draft the eligibility `include` and `exclude` criteria with the
-   user. Leave `languages` empty unless the user restricts language,
-   and note the bias cost when they do. One protocol carries one
-   eligibility logic, and the logic must match the method family.
+   user. Write each `include` entry as short searchable phrases, for
+   example "quantum key distribution", not as criteria sentences. The
+   search verb quotes each entry per source as a phrase or joins the
+   entries with spaces. Leave `languages` empty unless the user
+   restricts language, and note the bias cost when they do. One
+   protocol carries one eligibility logic, and the logic must match
+   the method family.
 
 5. Declare sources. The default is OpenAlex only. Add Crossref,
    Europe PMC, arXiv, or Semantic Scholar only on user request,
    and keep the script's bias notes for each declared source. Sources
-   are declarations of intent. No capture verb consults them.
+   are declarations of intent. No capture verb consults them, but the
+   search verb runs the declared sources. Semantic Scholar needs
+   `SEMANTIC_SCHOLAR_API_KEY` in the environment at search time; keep
+   the key value out of `protocol.json`, which is git-tracked.
+   Crossref uses the optional `CROSSREF_MAILTO` environment variable
+   as the polite pool address. OpenAlex uses `OPENALEX_API_KEY`.
 
 6. Write the payload to a temp file outside `.lit/`, then run
    `--init-protocol --file <tmp>`. The script fills absent
