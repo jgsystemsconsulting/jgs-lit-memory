@@ -4354,11 +4354,10 @@ def test_f2_normalize_semanticscholar_candidate():
 def test_f2_adapter_fetch_counts_and_guards():
     with _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
                  SEMANTIC_SCHOLAR_API_KEY="s2key"), _f2_no_sleep():
-        state = {"urls": [], "headers": []}
+        state = {"urls": []}
 
         def handler(url, headers=None):
             state["urls"].append(url)
-            state["headers"].append(headers)
             parsed = urllib.parse.urlparse(url)
             q = urllib.parse.parse_qs(parsed.query)
             host = parsed.hostname
@@ -4515,7 +4514,6 @@ def test_f2_secrets_never_in_outputs():
         assert lit_fetch.crossref_user_agent() == (
             "lit_fetch/1.0 (jgs-lit-memory; "
             "mailto:mailto-secret@example.org)")
-        assert "mailto-secret@example.org" == "mailto-secret@example.org"
         assert all("mailto-secret@example.org" not in u
                    for u in state["urls"])
         assert all("OASECRETKEY" not in u or "api_key=OASECRETKEY" in u
@@ -4640,6 +4638,18 @@ def test_f2_query_translation():
     _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
         "crossref", none_proto, None)
     assert "filter" not in p
+    from_only = _f2_protocol(["openalex", "crossref"], include=("p1",),
+                             year_from=2020, year_to=None,
+                             languages=(), boundary=())
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "crossref", from_only, None)
+    assert p["filter"] == "from-pub-date:2020-01-01"
+    until_only = _f2_protocol(["openalex", "crossref"], include=("p1",),
+                              year_from=None, year_to=2021,
+                              languages=(), boundary=())
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "crossref", until_only, None)
+    assert p["filter"] == "until-pub-date:2021-12-31"
     # URL-level checks: embedded quotes stripped, language absent on the
     # Crossref select list, count-form params per source.
     url = lit_fetch.crossref_search_url(
@@ -4752,6 +4762,8 @@ def test_f2_search_real_run_shapes():
                     "--search", "--dir", str(lit),
                     "--api-key", "OAKEY", "--limit", "5"])
         assert rc == 0, out.getvalue() + err.getvalue()
+        assert err.getvalue().count(
+            "note: crossref without CROSSREF_MAILTO") == 1, err.getvalue()
         lines = out.getvalue().splitlines()
         for sid in lit_fetch.PROTOCOL_SOURCE_IDS:
             assert ("wrote search/{0}.json: fetched=1 dropped=1"
@@ -4771,9 +4783,22 @@ def test_f2_search_real_run_shapes():
             assert set(record) == set(lit_fetch.CANDIDATE_FIELDS)
             assert set(record["ids"]) == set(
                 lit_fetch.CANDIDATE_ID_FIELDS)
-            assert tuple(record["found_by"]) == (
-                "source", "query", "rank") or set(record["found_by"]) == {
-                    "source", "query", "rank"}
+            assert type(record["found_by"]) is dict
+            assert tuple(record["found_by"].keys()) == (
+                "source", "query", "rank")
+            assert record["found_by"]["source"] == sid
+            expected_query = {
+                "openalex": '"quantum key distribution"',
+                "crossref": "quantum key distribution",
+                "europepmc": ('("quantum key distribution") AND '
+                              "PUB_YEAR:[2020 TO 2021]"),
+                "arxiv": ('(all:"quantum key distribution") AND '
+                          "submittedDate:[202001010000 TO "
+                          "202112312359]"),
+                "semantic_scholar": "quantum key distribution",
+            }[sid]
+            assert record["found_by"] == {
+                "source": sid, "query": expected_query, "rank": 1}
         log_entries = [json.loads(line) for line in (
             lit / "search" / "log.jsonl").read_text(
             encoding="utf-8").splitlines()]
@@ -5213,9 +5238,10 @@ def test_f2_candidates_already_captured():
             encoding="utf-8"))
         assert pool["counts"]["already_captured"] == 3
         assert pool["counts"]["candidates"] == 1
-        assert pool["candidates"][0]["key"] == "arxiv:keep1" or \
-            pool["candidates"][0]["members"] == [
-                {"source": "semantic_scholar", "native_id": "keep1"}]
+        assert pool["candidates"][0]["key"] == (
+            "title:uncaptured work title|2024")
+        assert pool["candidates"][0]["members"] == [
+            {"source": "semantic_scholar", "native_id": "keep1"}]
         assert "candidates already_captured: 3" in out.getvalue()
         assert "candidates candidates: 1" in out.getvalue()
 
@@ -5480,6 +5506,50 @@ def test_f2_harvest_limit_defaults():
             lit_fetch.ensure_corpus = real_ensure
 
 
+def test_f2_harvest_main_dispatch():
+    captured = {}
+    real_verb = lit_fetch.verb_harvest
+
+    def stub_verb(anchor_path, lit_dir, api_key, run, dry_run=False,
+                  out_path=None, limit=lit_fetch.HARVEST_DEFAULT_LIMIT,
+                  per_anchor_cap=lit_fetch.HARVEST_PER_ANCHOR_CAP):
+        captured["anchor_path"] = anchor_path
+        captured["lit_dir"] = lit_dir
+        captured["api_key"] = api_key
+        captured["run"] = run
+        captured["dry_run"] = dry_run
+        captured["out_path"] = out_path
+        captured["limit"] = limit
+        captured["per_anchor_cap"] = per_anchor_cap
+        return 0
+
+    lit_fetch.verb_harvest = stub_verb
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            lit = pathlib.Path(tmp) / ".lit"
+            lit.mkdir(parents=True)
+            anchors = pathlib.Path(tmp) / "anchors.json"
+            anchors.write_text(json.dumps(["W2741809807"]),
+                                 encoding="utf-8")
+            rc, out, err = _run_main(
+                ["--harvest", str(anchors), "--dir", str(lit)])
+            assert rc == 0, out + err
+            assert captured["anchor_path"] == str(anchors)
+            assert captured["lit_dir"] == lit
+            assert captured["dry_run"] is False
+            assert captured["out_path"] is None
+            assert captured["limit"] == 300
+            assert captured["per_anchor_cap"] == 100
+            assert isinstance(captured["run"], lit_fetch.Run)
+            rc, out, err = _run_main(
+                ["--harvest", str(anchors), "--dir", str(lit),
+                 "--limit", "0"])
+            assert rc == 0, out + err
+            assert captured["limit"] == 0
+    finally:
+        lit_fetch.verb_harvest = real_verb
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -5634,6 +5704,7 @@ CHECKS = [
     test_f2_candidates_pool_lines,
     test_f2_arxiv_doctype_refused,
     test_f2_harvest_limit_defaults,
+    test_f2_harvest_main_dispatch,
 ]
 
 
