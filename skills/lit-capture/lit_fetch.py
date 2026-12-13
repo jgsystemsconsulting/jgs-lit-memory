@@ -4025,9 +4025,7 @@ def _candidate_ladder_keys(record):
     if isinstance(wid, str) and wid:
         keys.append("wid:" + wid)
     year = record.get("year") if isinstance(record, dict) else None
-    if isinstance(year, bool):
-        year = None
-    if year is not None:
+    if _protocol_int(year):
         folded = fold(record.get("title"))
         if len(folded.split()) >= 3:
             keys.append("title:{0}|{1}".format(folded, year))
@@ -4246,7 +4244,7 @@ def _candidate_groups(per_source_records):
             idx = len(groups)
             groups.append([record])
             for key in keys:
-                key_to_group.setdefault(key, idx)
+                key_to_group[key] = idx
             continue
         if not hits:
             idx = len(groups)
@@ -4259,7 +4257,7 @@ def _candidate_groups(per_source_records):
         idx = hits[0][2]
         groups[idx].append(record)
         for key in keys:
-            key_to_group.setdefault(key, idx)
+            key_to_group[key] = idx
     return groups, conflicts
 
 
@@ -4413,8 +4411,6 @@ def verb_candidates(lit_dir, out_path):
     for source_id in declared:
         print("candidates {0}: fetched={1}".format(
             source_id, per_source_counts[source_id]["fetched"]))
-    if missing:
-        print("candidates missing_sources: " + ",".join(missing))
     print("candidates merged: {0}".format(duplicates_merged))
     print("candidates conflicts: {0}".format(conflicts))
     print("candidates already_captured: {0}".format(already_captured))
