@@ -2360,7 +2360,7 @@ def arxiv_notes(languages, boundary):
     return notes
 
 
-_arxiv_sleep = time.sleep
+_sleep = time.sleep
 
 
 def _xml_local(tag):
@@ -2458,9 +2458,9 @@ def normalize_arxiv_candidate(entry, query, rank):
 
 
 def arxiv_search(phrases, year_from, year_to, limit):
-    """Paginated arXiv fetch: `start` advances by page size; stops at
-    `limit`, an empty page, or the 30,000 API ceiling. Sleeps 3s
-    between requests via the patchable `_arxiv_sleep` hook. Returns
+    """Paginated arXiv fetch: `start` advances by the returned count;
+    stops at `limit`, an empty page, or the 30,000 API ceiling. Sleeps 3s
+    between requests via the patchable `_sleep` hook. Returns
     (candidates, dropped, count) with count from the first page
     opensearch:totalResults. A refused (DOCTYPE/ENTITY) feed raises
     ValueError; truncated XML raises ParseError."""
@@ -2476,7 +2476,7 @@ def arxiv_search(phrases, year_from, year_to, limit):
         if start >= 30000:
             break
         if not first:
-            _arxiv_sleep(3)
+            _sleep(3)
         first = False
         url = arxiv_search_url(phrases, year_from, year_to, start, page_size)
         status, headers, body = http_get(url)
@@ -2501,7 +2501,8 @@ def arxiv_search(phrases, year_from, year_to, limit):
 
 def arxiv_count(phrases, year_from, year_to):
     """Count call: max_results=1, start=0 (never 0 results, the trap);
-    returns opensearch:totalResults or None on a malformed feed."""
+    returns opensearch:totalResults, or None when absent. Malformed
+    XML raises ParseError for the caller to catch."""
     url = arxiv_search_url(phrases, year_from, year_to, 0, 1)
     status, headers, body = http_get(url)
     entries, total = _parse_arxiv_feed(body)
@@ -2613,7 +2614,8 @@ def semantic_scholar_search(phrases, year_from, year_to, limit):
     """Paginated S2 fetch: `offset` follows `next`; stops at `limit`,
     absent `next`, or the 1,000-result ceiling. Returns (candidates,
     dropped, count) with count from the first page `total` (approximate).
-    No key means no request: raises ValueError before any fetch."""
+    No key means no request: raises ValueError before any fetch.
+    Malformed JSON raises ValueError for the caller to catch."""
     api_key = s2_api_key()
     if not api_key:
         raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
@@ -2631,10 +2633,7 @@ def semantic_scholar_search(phrases, year_from, year_to, limit):
         url = semantic_scholar_search_url(phrases, year_from, year_to,
                                           offset, page_limit)
         status, resp_headers, body = http_get(url, headers=headers)
-        try:
-            payload = json.loads(body)
-        except ValueError:
-            break
+        payload = json.loads(body)
         if not isinstance(payload, dict):
             break
         if count is None:
@@ -2661,16 +2660,14 @@ def semantic_scholar_search(phrases, year_from, year_to, limit):
 
 def semantic_scholar_count(phrases, year_from, year_to):
     """Count call: limit=1; returns `total` (approximate) or None on a
-    malformed envelope. No key raises ValueError before any request."""
+    non-object envelope. No key raises ValueError before any request;
+    malformed JSON raises ValueError for the caller to catch."""
     api_key = s2_api_key()
     if not api_key:
         raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
     url = semantic_scholar_search_url(phrases, year_from, year_to, 0, 1)
     status, headers, body = http_get(url, headers={"x-api-key": api_key})
-    try:
-        payload = json.loads(body)
-    except ValueError:
-        return None
+    payload = json.loads(body)
     if not isinstance(payload, dict):
         return None
     return _candidate_year(payload.get("total"))
