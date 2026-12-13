@@ -195,7 +195,8 @@ python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --candidates [--out <path 
 ```
 
 The dry run prints one `search <id>: count=<n> limit=<n> query="<q>"`
-line per selected source and writes nothing. A real run prints the
+line per source whose count call succeeds (failing count call prints
+`FAIL` instead) and writes nothing. A real run prints the
 count line, then `wrote search/<id>.json: fetched=<n> dropped=<d>`
 per written source. The default limit is 200 records per source and
 the maximum is 1000. `--source` is repeatable and runs only that

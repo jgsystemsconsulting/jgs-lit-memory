@@ -228,7 +228,8 @@ regenerates, reads, or rewrites `protocol.json`.
 ## Search results and candidates
 
 `--search` runs the declared sources in protocol order. A dry run
-prints one count line per selected source and writes nothing. A real
+prints one count line per source whose count call succeeds (a failing
+count call prints `FAIL` instead) and writes nothing. A real
 run writes one result file per source at `search/<id>.json` and
 appends one line to `search/log.jsonl`. The result file carries
 `schema_version`, `source`, `run_at`, `query` (endpoint and redacted

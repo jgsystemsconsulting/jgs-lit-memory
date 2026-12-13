@@ -114,11 +114,14 @@ run:
 python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --search --dry-run
 ```
 
-The dry run prints one count line per selected source and writes
+The dry run prints one count line per source whose count call
+succeeds (a failing count call prints `FAIL` instead) and writes
 nothing: no `search/` directory and no log line. A count line reads
 `search <id>: count=<n> limit=<n> query="<q>"`, with `filter=<...>`
-added on OpenAlex and `note=<...>` added where a source could not
-apply the language or scheme boundary filter. The Crossref count is a
+added on OpenAlex and `note=<...>` added where the source emits
+notes: Crossref, arXiv, and Semantic Scholar always; Europe PMC
+when the language or scheme filter is unapplied; OpenAlex none. The
+Crossref count is a
 relevance ranked bag of words count and includes any term matches, so
 read it as a search tail size rather than a topic size.
 
@@ -143,7 +146,7 @@ The default limit is 200 records per source and the maximum is 1000.
 run prints the count line, then
 `wrote search/<id>.json: fetched=<n> dropped=<d>` per written source.
 Exit 0 means every selected source succeeded. Exit 1 means some
-source printed a `FAIL` line, a declared source was not in
+source printed a `FAIL` line, a named `--source` was not declared in
 `protocol.json`, or the protocol itself failed to load. A failed
 source writes nothing for that source and leaves any prior
 `search/<id>.json` untouched. Bad flag shapes exit 2 and fetch and
