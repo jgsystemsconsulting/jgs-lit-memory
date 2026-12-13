@@ -1732,13 +1732,15 @@ def search_url(title, api_key):
                                   "select": SELECT_FIELDS}, api_key)
 
 
-def openalex_search_url(query, filters, api_key, per_page, cursor):
+def openalex_search_url(query, filters, api_key, per_page, cursor,
+                        select=None):
     """--search OpenAlex URL. search_url beside this stays title verification."""
     params = {"search": query, "per-page": str(per_page),
               "cursor": cursor,
-              "select": ("id,doi,display_name,publication_year,authorships,"
-                         "language,open_access,primary_location,primary_topic,"
-                         "abstract_inverted_index")}
+              "select": select or ("id,doi,display_name,publication_year,"
+                                   "authorships,language,open_access,"
+                                   "primary_location,primary_topic,"
+                                   "abstract_inverted_index")}
     if filters:
         params["filter"] = ",".join(filters)
     return with_params("/works", params, api_key)
@@ -1930,6 +1932,22 @@ def normalize_openalex_candidate(payload, query, rank):
         oa={"is_oa": oa.get("is_oa"), "oa_url": oa_url},
         licences=licences, full_text_urls=full_text_urls,
         source_url=OA_PREFIX + native_id)
+
+
+def openalex_count(query, filters, api_key):
+    """Count call (per-page=1, select=id); returns meta.count or None."""
+    warn_keyless("search", api_key)
+    url = openalex_search_url(query, filters, api_key, 1, "*", select="id")
+    status, headers, body = http_get(url)
+    if headers.get("x-ratelimit-remaining") == "0":
+        raise BudgetExhausted("x-ratelimit-remaining 0 after search count")
+    envelope = json.loads(body)
+    if not isinstance(envelope, dict):
+        return None
+    meta = envelope.get("meta")
+    if not isinstance(meta, dict):
+        return None
+    return meta.get("count")
 
 
 def openalex_search(query, filters, api_key, limit):
@@ -3616,26 +3634,33 @@ def verb_init_protocol(lit_dir, file_path):
     return 0
 
 
-def verb_protocol_check(lit_dir):
+def load_protocol(lit_dir):
+    """Protocol read path factored from verb_protocol_check.
+
+    Returns (protocol, problems); problems is [] only on a valid protocol.
+    """
     target = lit_dir / "protocol.json"
     if target.is_symlink():
-        print("FAIL protocol: {0} is a symlink".format(target))
-        return 1
+        return None, ["{0} is a symlink".format(target)]
     if not target.exists():
-        print("FAIL protocol: no protocol.json under {0}".format(lit_dir))
-        return 1
+        return None, ["no protocol.json under {0}".format(lit_dir)]
     try:
         resolved = confined_path(lit_dir, "protocol.json")
     except ValueError as exc:
-        print("FAIL protocol: {0}".format(exc))
-        return 1
+        return None, [str(exc)]
     try:
         with open(resolved, encoding="utf-8") as fh:
             protocol = json.load(fh)
     except (OSError, ValueError) as exc:
-        print("FAIL protocol: {0}".format(exc))
-        return 1
+        return None, [str(exc)]
     problems = validate_protocol(protocol)
+    if problems:
+        return None, problems
+    return protocol, []
+
+
+def verb_protocol_check(lit_dir):
+    protocol, problems = load_protocol(lit_dir)
     if problems:
         for problem in problems:
             print("FAIL protocol: {0}".format(problem))
@@ -3644,10 +3669,329 @@ def verb_protocol_check(lit_dir):
     return 0
 
 
+# ---------------------------------------------------------------------------
+# --search: per-source query translation, count lines, files, log
+# ---------------------------------------------------------------------------
+
+SEARCH_DEFAULT_LIMIT = 200
+SEARCH_MAX_LIMIT = 1000
+_SEARCH_ENDPOINTS = {
+    "openalex": "https://api.openalex.org/works",
+    "crossref": "https://api.crossref.org/works",
+    "europepmc": "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+    "arxiv": "https://export.arxiv.org/api/query",
+    "semantic_scholar": "https://api.semanticscholar.org/graph/v1/paper/search",
+}
+
+
+def _search_inputs(protocol):
+    eligibility = protocol.get("eligibility") or {}
+    scheme = protocol.get("scheme") or {}
+    phrases = eligibility.get("include") or []
+    year_from = eligibility.get("year_from")
+    year_to = eligibility.get("year_to")
+    languages = eligibility.get("languages") or []
+    boundary = []
+    if scheme.get("id") == "openalex_topics":
+        boundary = scheme.get("boundary") or []
+    return phrases, year_from, year_to, languages, boundary
+
+
+def _openalex_query(phrases):
+    cleaned = _phrase_list(phrases)
+    return " OR ".join('"{0}"'.format(p) for p in cleaned)
+
+
+def _openalex_filters(year_from, year_to, languages, boundary):
+    filters = []
+    if boundary:
+        filters.append("primary_topic.id:{0}".format("|".join(boundary)))
+    if year_from is not None:
+        filters.append("from_publication_date:{0}-01-01".format(year_from))
+    if year_to is not None:
+        filters.append("to_publication_date:{0}-12-31".format(year_to))
+    if languages:
+        filters.append("language:{0}".format("|".join(languages)))
+    return filters
+
+
+def _search_query_spec(source_id, protocol, api_key):
+    """Per-source translated query for verb_search.
+
+    Returns (kind, args, endpoint, params, notes, found_by_query).
+    `args` are the adapter call arguments after source-specific inputs.
+    Endpoint/params describe the count/search requests for the result
+    file and log: paging params (cursor/cursorMark/start/offset/next)
+    omitted, secrets (api_key/x-api-key/mailto) never included.
+    `found_by_query` is the adapters' own translated query string (the
+    same string each adapter stores in every record's found_by.query).
+    """
+    phrases, year_from, year_to, languages, boundary = _search_inputs(protocol)
+    if source_id == "openalex":
+        query = _openalex_query(phrases)
+        filters = _openalex_filters(year_from, year_to, languages, boundary)
+        params = {"search": query}
+        if filters:
+            params["filter"] = ",".join(filters)
+        params["per-page"] = str(SEARCH_DEFAULT_LIMIT)
+        params["select"] = ("id,doi,display_name,publication_year,"
+                            "authorships,language,open_access,"
+                            "primary_location,primary_topic,"
+                            "abstract_inverted_index")
+        return ("openalex", (query, filters, api_key),
+                _SEARCH_ENDPOINTS[source_id], params, [], query)
+    if source_id == "crossref":
+        query = " ".join(_phrase_list(phrases))
+        params = {"query.bibliographic": query}
+        parts = []
+        if year_from is not None:
+            parts.append("from-pub-date:{0}-01-01".format(year_from))
+        if year_to is not None:
+            parts.append("until-pub-date:{0}-12-31".format(year_to))
+        if parts:
+            params["filter"] = ",".join(parts)
+        params["rows"] = str(SEARCH_DEFAULT_LIMIT)
+        params["select"] = ("DOI,title,author,published,license,URL,"
+                            "abstract,link,type")
+        return ("crossref", (phrases, year_from, year_to),
+                _SEARCH_ENDPOINTS[source_id], params,
+                crossref_notes(languages, boundary), query)
+    if source_id == "europepmc":
+        query = _europepmc_query(phrases, year_from, year_to)
+        params = {"query": query, "format": "json", "resultType": "core",
+                  "pageSize": str(SEARCH_DEFAULT_LIMIT)}
+        return ("europepmc", (phrases, year_from, year_to),
+                _SEARCH_ENDPOINTS[source_id], params,
+                europepmc_notes(languages, boundary), query)
+    if source_id == "arxiv":
+        query = _arxiv_query(phrases, year_from, year_to)
+        params = {"search_query": query, "max_results": str(SEARCH_DEFAULT_LIMIT)}
+        return ("arxiv", (phrases, year_from, year_to),
+                _SEARCH_ENDPOINTS[source_id], params,
+                arxiv_notes(languages, boundary), query)
+    # semantic_scholar
+    query = " ".join(_phrase_list(phrases))
+    params = {"query": query}
+    year = None
+    if year_from is not None and year_to is not None:
+        year = "{0}-{1}".format(year_from, year_to)
+    elif year_from is not None:
+        year = "{0}-".format(year_from)
+    elif year_to is not None:
+        year = "-{0}".format(year_to)
+    if year:
+        params["year"] = year
+    params["fields"] = S2_FIELDS
+    params["limit"] = str(SEARCH_DEFAULT_LIMIT)
+    return ("semantic_scholar", (phrases, year_from, year_to),
+            _SEARCH_ENDPOINTS[source_id], params,
+            semantic_scholar_notes(languages, boundary), query)
+
+
+def _search_params_for_limit(params, source_id, limit):
+    """Params copy with the page-size slot set to the run limit."""
+    page = dict(params)
+    if source_id == "openalex":
+        page["per-page"] = str(limit)
+    elif source_id == "crossref":
+        page["rows"] = str(limit)
+    elif source_id == "europepmc":
+        page["pageSize"] = str(limit)
+    elif source_id == "arxiv":
+        page["max_results"] = str(limit)
+    elif source_id == "semantic_scholar":
+        page["limit"] = str(limit)
+    return page
+
+
+def _search_redact(text, secrets):
+    out = str(text)
+    for secret in secrets:
+        if secret:
+            out = out.replace(str(secret), "<redacted>")
+    mailto = os.environ.get("CROSSREF_MAILTO")
+    if mailto:
+        out = out.replace(mailto, "<redacted>")
+    return out
+
+
+def _search_log_append(lit_dir, entry):
+    """Append one JSON line to search/log.jsonl via read + atomic_write.
+
+    ponytail: whole-file rewrite per source (log stays small); switch to
+    append-open only if logs ever grow past a few thousand lines.
+    """
+    log_path = confined_path(lit_dir, "search", "log.jsonl")
+    lines = []
+    if log_path.exists():
+        with open(log_path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    lines.append(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+    atomic_write(log_path, "\n".join(lines) + "\n")
+
+
+def _search_count_line(source_id, count, limit, query, filters, notes):
+    """Exact count-line shape (spec Verb contracts example)."""
+    line = 'search {0}: count={1} limit={2} query="{3}"'.format(
+        source_id, count, limit, query)
+    if source_id == "openalex" and filters:
+        line += " filter=" + ",".join(filters)
+    if notes:
+        line += " note=" + "; ".join(notes)
+    return line
+
+
+def verb_search(lit_dir, api_key, dry_run, limit, sources):
+    """--search verb: per-source count line, then fetch+write unless dry-run.
+
+    Per-source catch (BackoffExhausted, BudgetExhausted, ValueError incl.
+    JSONDecodeError, xml ParseError, URLError): FAIL line, no file for that
+    source this run, log fail line on real runs, continue others, exit 1.
+    Crossref mailto note-once: _crossref_headers prints per call inside the
+    adapters (lit_fetch.py adapter layer); resolved once here by setting a
+    run flag the adapters do not read -- see report note. ponytail: adapter
+    header param needed for a true once-per-run note; until then the note
+    repeats per Crossref call (count + fetch), same as bare adapter use.
+    """
+    if limit is None:
+        limit = SEARCH_DEFAULT_LIMIT
+    protocol, problems = load_protocol(lit_dir)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return 1
+    declared = []
+    for entry in protocol.get("sources") or []:
+        if isinstance(entry, dict) and entry.get("id"):
+            declared.append(entry["id"])
+    secrets = [api_key, s2_api_key()]
+    # ponytail: CROSSREF_MAILTO note-once needs an adapter-level header
+    # parameter in crossref_search/crossref_count (same file); verb_search
+    # cannot suppress adapter prints without it. Smallest honest approach:
+    # resolve mailto presence once here only to document the run state.
+    _mailto_present = bool(os.environ.get("CROSSREF_MAILTO"))
+    exit_code = 0
+    # --source filtering: undeclared ids FAIL and skip; order follows protocol.
+    wanted = list(sources) if sources else []
+    for sid in wanted:
+        if sid not in declared:
+            print("FAIL {0}: not declared in protocol.json".format(sid))
+            exit_code = 1
+    selected = [sid for sid in declared if not wanted or sid in wanted]
+    for source_id in selected:
+        kind, args, endpoint, params, notes, found_by_query = _search_query_spec(
+            source_id, protocol, api_key)
+        page_params = _search_params_for_limit(params, source_id, limit)
+        query_display = found_by_query
+        filters_display = []
+        if source_id == "openalex":
+            # Count-line display is the space-joined phrases (spec example);
+            # found_by.query keeps the boolean form with embedded quotes.
+            query_display = " ".join(
+                _phrase_list(_search_inputs(protocol)[0]))
+            filters_display = list(args[1])
+        run_at = now_iso()
+        count = None
+        try:
+            if source_id == "semantic_scholar" and not s2_api_key():
+                raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
+            if source_id == "openalex":
+                count = openalex_count(args[0], args[1], args[2])
+            elif source_id == "crossref":
+                count = crossref_count(args[0], args[1], args[2])
+            elif source_id == "europepmc":
+                count = europepmc_count(args[0], args[1], args[2])
+            elif source_id == "arxiv":
+                count = arxiv_count(args[0], args[1], args[2])
+            else:
+                count = semantic_scholar_count(args[0], args[1], args[2])
+        except (BackoffExhausted, BudgetExhausted, ValueError,
+                xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
+            reason = _search_redact(exc, secrets) or exc.__class__.__name__
+            print("FAIL {0}: {1}".format(source_id, reason))
+            exit_code = 1
+            if not dry_run:
+                try:
+                    _search_log_append(lit_dir, {
+                        "run_at": run_at, "source": source_id,
+                        "status": "fail", "endpoint": endpoint,
+                        "params": page_params, "count": count,
+                        "limit": limit, "fetched": 0, "notes": notes,
+                        "reason": reason})
+                except Exception:
+                    pass
+            continue
+        print(_search_count_line(source_id, count, limit, query_display,
+                                 filters_display, notes))
+        if dry_run:
+            continue
+        try:
+            if source_id == "openalex":
+                records, dropped, fetch_count = openalex_search(
+                    args[0], args[1], args[2], limit)
+            elif source_id == "crossref":
+                records, dropped, fetch_count = crossref_search(
+                    args[0], args[1], args[2], limit)
+            elif source_id == "europepmc":
+                records, dropped, fetch_count = europepmc_search(
+                    args[0], args[1], args[2], limit)
+            elif source_id == "arxiv":
+                records, dropped, fetch_count = arxiv_search(
+                    args[0], args[1], args[2], limit)
+            else:
+                records, dropped, fetch_count = semantic_scholar_search(
+                    args[0], args[1], args[2], limit)
+        except (BackoffExhausted, BudgetExhausted, ValueError,
+                xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
+            reason = _search_redact(exc, secrets) or exc.__class__.__name__
+            print("FAIL {0}: {1}".format(source_id, reason))
+            exit_code = 1
+            try:
+                _search_log_append(lit_dir, {
+                    "run_at": run_at, "source": source_id,
+                    "status": "fail", "endpoint": endpoint,
+                    "params": page_params, "count": count,
+                    "limit": limit, "fetched": 0, "notes": notes,
+                    "reason": reason})
+            except Exception:
+                pass
+            continue
+        fetched = len(records)
+        payload = {
+            "schema_version": 1,
+            "source": source_id,
+            "run_at": run_at,
+            "query": {"endpoint": endpoint, "params": page_params},
+            "notes": notes,
+            "count": count,
+            "limit": limit,
+            "fetched": fetched,
+            "dropped": dropped,
+            "records": records,
+        }
+        target = confined_path(lit_dir, "search", "{0}.json".format(source_id))
+        try:
+            atomic_write(target, json.dumps(payload, indent=2,
+                                            ensure_ascii=False) + "\n")
+            _search_log_append(lit_dir, {
+                "run_at": run_at, "source": source_id, "status": "ok",
+                "endpoint": endpoint, "params": page_params,
+                "count": count, "limit": limit, "fetched": fetched,
+                "notes": notes, "reason": None})
+        except Exception as exc:
+            reason = _search_redact(exc, secrets) or exc.__class__.__name__
+            print("FAIL {0}: {1}".format(source_id, reason))
+            exit_code = 1
+            continue
+        print("wrote search/{0}.json: fetched={1} dropped={2}".format(
+            source_id, fetched, dropped))
+    return exit_code
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
-              "init_protocol", "protocol_check")
+              "init_protocol", "protocol_check", "search")
 
 
 def build_parser():
@@ -3664,10 +4008,14 @@ def build_parser():
     p.add_argument("--harvest", metavar="FILE",
                    help="anchor W-id file (JSON list or pipe-separated); two-layer snowball. Ranking: pool degree desc, cited_by_count desc, year desc, W-id asc")
     p.add_argument("--dry-run", action="store_true",
-                   help="with --harvest: write ranked candidates only, no .lit writes")
+                   help="with --harvest: write ranked candidates only, no .lit writes; with --search: print count lines, write nothing")
     p.add_argument("--out", help="candidates JSON path for --harvest --dry-run (default candidates.json)")
-    p.add_argument("--limit", type=int, default=HARVEST_DEFAULT_LIMIT,
-                   help="with --harvest apply: max seeds write (default 300)")
+    p.add_argument("--search", action="store_true",
+                   help="run protocol-driven per-source searches; write search/<id>.json and search/log.jsonl")
+    p.add_argument("--source", action="append", metavar="ID", default=None,
+                   help="with --search: run only this source id (repeatable)")
+    p.add_argument("--limit", type=int, default=None,
+                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000)")
     p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
                    help="with --harvest: max citing works read per anchor (default 100)")
     p.add_argument("--inbox", action="store_true", help="triage .lit/inbox.jsonl")
@@ -3718,7 +4066,7 @@ def pick_verb(args):
         names.remove("title")   # --title is the required modifier of --arxiv
     if len(names) != 1:
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
-              "--ids/--harvest/--inbox/--status/--check/--enrich-pending/"
+              "--ids/--harvest/--search/--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
               "--audit/--merge/--init-protocol/--protocol-check",
               file=sys.stderr)
@@ -3763,11 +4111,34 @@ def validate_verb(args, verb):
     if verb == "init_protocol" and not args.file:
         print("error: --init-protocol needs --file <payload.json>", file=sys.stderr)
         sys.exit(2)
-    if verb != "harvest" and (args.dry_run or args.out is not None
-                              or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP):
-        print("error: --dry-run/--out/--per-anchor-cap need --harvest",
-              file=sys.stderr)
-        sys.exit(2)
+    if verb == "search":
+        if args.out is not None or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP:
+            print("error: --out/--per-anchor-cap need --harvest",
+                  file=sys.stderr)
+            sys.exit(2)
+        for sid in (args.source or []):
+            if sid not in PROTOCOL_SOURCE_IDS:
+                print("error: --source expects one of: "
+                      + ", ".join(PROTOCOL_SOURCE_IDS), file=sys.stderr)
+                sys.exit(2)
+        if args.limit is not None and not 1 <= args.limit <= SEARCH_MAX_LIMIT:
+            print("error: --limit for --search must be in range 1-1000",
+                  file=sys.stderr)
+            sys.exit(2)
+    elif verb == "harvest":
+        if args.source:
+            print("error: --source needs --search", file=sys.stderr)
+            sys.exit(2)
+    else:
+        if args.dry_run or args.out is not None or args.source:
+            print("error: --dry-run/--out need --harvest or --search; "
+                  "--source needs --search",
+                  file=sys.stderr)
+            sys.exit(2)
+        if args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP:
+            print("error: --dry-run/--out/--per-anchor-cap need --harvest",
+                  file=sys.stderr)
+            sys.exit(2)
 
 
 def main(argv=None):
@@ -3817,8 +4188,12 @@ def main(argv=None):
         elif verb == "harvest":
             verb_harvest(args.harvest, lit_dir, api_key, run,
                          dry_run=args.dry_run, out_path=args.out,
-                         limit=args.limit,
+                         limit=(HARVEST_DEFAULT_LIMIT if args.limit is None
+                                else args.limit),
                          per_anchor_cap=args.per_anchor_cap)
+        elif verb == "search":
+            return verb_search(lit_dir, api_key, args.dry_run, args.limit,
+                               args.source)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":
