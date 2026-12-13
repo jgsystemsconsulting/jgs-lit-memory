@@ -8,6 +8,7 @@ See README.md and skills/lit-capture/SKILL.md.
 
 import argparse
 import datetime
+import html
 import json
 import os
 import re
@@ -1728,6 +1729,164 @@ def search_url(title, api_key):
     """Verified title search URL (budgeted)."""
     return with_params("/works", {"search": title, "per-page": "5",
                                   "select": SELECT_FIELDS}, api_key)
+
+
+def openalex_search_url(query, filters, api_key, per_page, cursor):
+    """--search OpenAlex URL. search_url beside this stays title verification."""
+    params = {"search": query, "per-page": str(per_page),
+              "cursor": cursor,
+              "select": ("id,doi,display_name,publication_year,authorships,"
+                         "language,open_access,primary_location,primary_topic,"
+                         "abstract_inverted_index")}
+    if filters:
+        params["filter"] = ",".join(filters)
+    return with_params("/works", params, api_key)
+
+
+# ---------------------------------------------------------------------------
+# F2 candidate shape helpers (closed record; shared by every adapter)
+# ---------------------------------------------------------------------------
+
+CANDIDATE_FIELDS = ("source", "native_id", "ids", "title", "authors", "year",
+                    "language", "abstract", "primary_topic", "oa", "licences",
+                    "full_text_urls", "source_url", "found_by")
+CANDIDATE_ID_FIELDS = ("doi", "openalex", "arxiv", "pmid", "pmcid", "s2")
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def strip_tags(text):
+    """Tag-strip helper: '<[^>]+>' removal, unescape, whitespace collapse."""
+    if not isinstance(text, str):
+        return None
+    cleaned = " ".join(html.unescape(_TAG_RE.sub("", text)).split())
+    return cleaned or None
+
+
+def _collapse(value):
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
+
+
+def _candidate_year(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def make_candidate(source, native_id, query, rank, ids=None, title=None,
+                   authors=None, year=None, language=None, abstract=None,
+                   primary_topic=None, oa=None, licences=None,
+                   full_text_urls=None, source_url=None):
+    """Closed candidate assembly: every key always present."""
+    given_ids = ids or {}
+    closed_ids = {field: given_ids.get(field) for field in CANDIDATE_ID_FIELDS}
+    given_oa = oa or {}
+    return {
+        "source": source,
+        "native_id": native_id,
+        "ids": closed_ids,
+        "title": _collapse(title),
+        "authors": list(authors) if authors else [],
+        "year": _candidate_year(year),
+        "language": language if isinstance(language, str) and language else None,
+        "abstract": strip_tags(abstract) if isinstance(abstract, str) else None,
+        "primary_topic": primary_topic,
+        "oa": {"is_oa": given_oa.get("is_oa"), "oa_url": given_oa.get("oa_url")},
+        "licences": list(licences) if licences else [],
+        "full_text_urls": list(full_text_urls) if full_text_urls else [],
+        "source_url": source_url,
+        "found_by": {"source": source, "query": query, "rank": rank},
+    }
+
+
+def normalize_candidates(payloads, normalize_one, query, rank_offset=0):
+    """Map hit payloads, drop malformed, return (candidates, dropped)."""
+    candidates, dropped = [], 0
+    for payload in payloads or []:
+        candidate = normalize_one(payload, query, rank_offset + len(candidates) + 1)
+        if candidate is None:
+            dropped += 1
+        else:
+            candidates.append(candidate)
+    return candidates, dropped
+
+
+def normalize_openalex_candidate(payload, query, rank):
+    """One OpenAlex --search hit -> closed candidate, or None (dropped)."""
+    if not isinstance(payload, dict):
+        return None
+    native_id = bare_wid(payload.get("id"))
+    if native_id is None or not WID_RE.match(native_id):
+        return None
+    oa = payload.get("open_access") if isinstance(
+        payload.get("open_access"), dict) else {}
+    oa_url = oa.get("oa_url") if isinstance(oa.get("oa_url"), str) and oa.get(
+        "oa_url") else None
+    licences = []
+    location = payload.get("primary_location")
+    if isinstance(location, dict) and location.get("license"):
+        licences.append({"licence": location.get("license"),
+                         "applies_to": location.get("version"),
+                         "delay_days": None})
+    full_text_urls = []
+    if oa_url:
+        kind = "pdf" if oa_url.lower().endswith(".pdf") else "landing"
+        full_text_urls.append({"url": oa_url, "kind": kind, "open": True})
+    return make_candidate(
+        "openalex", native_id, query, rank,
+        ids={"doi": bare_doi(payload.get("doi")), "openalex": native_id,
+             "arxiv": None, "pmid": None, "pmcid": None, "s2": None},
+        title=payload.get("display_name"),
+        authors=[name for name in (
+            author_display_name(item) for item in payload.get("authorships") or [])
+            if name],
+        year=payload.get("publication_year"),
+        language=payload.get("language"),
+        abstract=reconstruct_abstract(payload.get("abstract_inverted_index")),
+        primary_topic=_primary_topic(payload.get("primary_topic")),
+        oa={"is_oa": oa.get("is_oa"), "oa_url": oa_url},
+        licences=licences, full_text_urls=full_text_urls,
+        source_url=OA_PREFIX + native_id)
+
+
+def openalex_search(query, filters, api_key, limit):
+    """Fetch OpenAlex --search pages; returns (candidates, dropped, count).
+
+    Stops at limit, empty page, or null next_cursor; BudgetExhausted on
+    remaining 0 checked after each page.
+    """
+    warn_keyless("search", api_key)
+    per_page = min(limit, 200)
+    candidates, dropped, cursor, count = [], 0, "*", None
+    while len(candidates) < limit:
+        url = openalex_search_url(query, filters, api_key, per_page, cursor)
+        status, headers, body = http_get(url)
+        if headers.get("x-ratelimit-remaining") == "0":
+            raise BudgetExhausted("x-ratelimit-remaining 0 after search page")
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict):
+            break
+        meta = envelope.get("meta") or {}
+        if count is None:
+            count = meta.get("count")
+        page = envelope.get("results") or []
+        if not page:
+            break
+        room = limit - len(candidates)
+        page_candidates, page_dropped = normalize_candidates(
+            page[:room], normalize_openalex_candidate, query,
+            rank_offset=len(candidates))
+        candidates.extend(page_candidates)
+        dropped += page_dropped
+        cursor = meta.get("next_cursor")
+        if not cursor or len(candidates) >= limit:
+            break
+    return candidates, dropped, count
 
 
 def parse_envelope(body):
