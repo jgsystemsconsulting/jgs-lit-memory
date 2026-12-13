@@ -1966,7 +1966,7 @@ def openalex_search(query, filters, api_key, limit):
             rank_offset=rank_offset)
         candidates.extend(page_candidates)
         dropped += page_dropped
-        rank_offset += len(page_payloads)
+        rank_offset += len(page)
         cursor = meta.get("next_cursor")
         if not cursor or len(candidates) >= limit:
             break
