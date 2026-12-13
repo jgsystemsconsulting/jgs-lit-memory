@@ -9,6 +9,7 @@ See README.md and skills/lit-capture/SKILL.md.
 import argparse
 import datetime
 import html
+import http.client
 import json
 import os
 import re
@@ -1677,6 +1678,9 @@ def http_get(url, timeout=TIMEOUT, headers=None):
     _assert_host(url, expected_host)
     merged = {"User-Agent": UA}
     merged.update(headers or {})
+    for value in merged.values():
+        if not str(value).isprintable():
+            raise urllib.error.URLError("rejected header value")
     for attempt in range(MAX_ATTEMPTS):
         req = urllib.request.Request(url, headers=merged)
         try:
@@ -2499,7 +2503,7 @@ def normalize_arxiv_candidate(entry, query, rank):
 def arxiv_search(phrases, year_from, year_to, limit):
     """Paginated arXiv fetch: `start` advances by the returned count;
     stops at `limit`, an empty page, or the 30,000 API ceiling. Sleeps 3s
-    between requests via the patchable `_sleep` hook. Returns
+    before every page request via the patchable `_sleep` hook. Returns
     (candidates, dropped, count) with count from the first page
     opensearch:totalResults. A refused (DOCTYPE/ENTITY) feed raises
     ValueError; truncated XML raises ParseError."""
@@ -2510,13 +2514,10 @@ def arxiv_search(phrases, year_from, year_to, limit):
     count = None
     rank_offset = 0
     start = 0
-    first = True
     while len(candidates) < limit:
         if start >= 30000:
             break
-        if not first:
-            _sleep(3)
-        first = False
+        _sleep(3)
         url = arxiv_search_url(phrases, year_from, year_to, start, page_size)
         status, headers, body = http_get(url)
         entries, total = _parse_arxiv_feed(body)
@@ -3918,7 +3919,8 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
                 raise ValueError("count missing in {0} envelope".format(
                     source_id))
         except (BackoffExhausted, BudgetExhausted, ValueError,
-                xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
+                xml.etree.ElementTree.ParseError, urllib.error.URLError,
+                OSError, http.client.HTTPException) as exc:
             reason = _search_redact(exc, secrets) or exc.__class__.__name__
             print("FAIL {0}: {1}".format(source_id, reason))
             exit_code = 1
@@ -3952,7 +3954,8 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
                 records, dropped, _fetch_total = semantic_scholar_search(
                     args[0], args[1], args[2], limit)
         except (BackoffExhausted, BudgetExhausted, ValueError,
-                xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
+                xml.etree.ElementTree.ParseError, urllib.error.URLError,
+                OSError, http.client.HTTPException) as exc:
             reason = _search_redact(exc, secrets) or exc.__class__.__name__
             print("FAIL {0}: {1}".format(source_id, reason))
             exit_code = 1

@@ -4848,6 +4848,160 @@ def test_f2_search_protocol_failures_zero_calls():
             assert not (lit / "candidates.json").exists()
 
 
+def test_f2_search_network_errors_contained():
+    # I1: raw OSError/timeout failures from _urlopen handlers land in the
+    # per-source FAIL path (log line, later source runs, exit 1), not escape.
+    def crossref_timeout(url):
+        if "api.crossref.org" in url:
+            raise TimeoutError("crossref timed out")
+        return _f2_search_handler({"urls": []})(url)
+
+    with tempfile.TemporaryDirectory() as tmp, _f2_env(
+            OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+            SEMANTIC_SCHOLAR_API_KEY=None, ), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref", "europepmc"), languages=()))
+        out, err = io.StringIO(), io.StringIO()
+        with fake_urlopen(crossref_timeout):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = lit_fetch.main(["--search", "--dir", str(lit), "--limit", "5"])
+        assert rc == 1, (out.getvalue(), err.getvalue())
+        assert "FAIL crossref:" in out.getvalue()
+        assert "search crossref:" not in out.getvalue()
+        assert not (lit / "search" / "crossref.json").exists()
+        assert (lit / "search" / "europepmc.json").exists()
+        entries = [json.loads(line) for line in (lit / "search" / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+        fails = [e for e in entries if e["source"] == "crossref"]
+        assert len(fails) == 1 and fails[0]["status"] == "fail"
+        assert "timed out" in fails[0]["reason"] or "TimeoutError" in fails[0]["reason"]
+    # Mid-pagination: page 2 times out, prior file preserved byte-identical.
+    def page2(url):
+        if "api.crossref.org" in url:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            if q.get("rows") == ["0"]:
+                return 200, {}, json.dumps({"message": {"total-results": 12, "items": []}})
+            if "cursor" not in q:
+                return 200, {}, json.dumps({"message": {"total-results": 12, "next-cursor": "cur2", "items": [_f2_crossref_hit()]}})
+            raise TimeoutError("page 2 timed out")
+        return _f2_search_handler({"urls": []})(url)
+
+    with tempfile.TemporaryDirectory() as tmp, _f2_env(
+            OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+            SEMANTIC_SCHOLAR_API_KEY=None, ), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref", "europepmc"), languages=()))
+        search_dir = lit / "search"
+        search_dir.mkdir(parents=True, exist_ok=True)
+        (search_dir / "crossref.json").write_text("PRIOR-BYTES\n", encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with fake_urlopen(page2):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = lit_fetch.main(["--search", "--dir", str(lit), "--limit", "2"])
+        assert rc == 1, (out.getvalue(), err.getvalue())
+        assert "FAIL crossref:" in out.getvalue()
+        assert (search_dir / "crossref.json").read_text(encoding="utf-8") == "PRIOR-BYTES\n"
+        assert (search_dir / "europepmc.json").exists()
+        entries = [json.loads(line) for line in (search_dir / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+        fails = [e for e in entries if e["source"] == "crossref"]
+        assert len(fails) == 1 and fails[0]["status"] == "fail" and fails[0]["fetched"] == 0
+        assert "timed out" in fails[0]["reason"] or "TimeoutError" in fails[0]["reason"]
+
+
+def test_f2_search_header_secret_guard():
+    # I2: control-char header values rejected before Request build; the
+    # secret never reaches stdout/stderr/log/FAIL lines; no request fires.
+    with tempfile.TemporaryDirectory() as tmp, _f2_env(
+            OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+            SEMANTIC_SCHOLAR_API_KEY="K\r", ), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "semantic_scholar"), languages=()))
+        out, err = io.StringIO(), io.StringIO()
+        with fake_urlopen(lambda url: (200, {}, "{}")) as calls:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = lit_fetch.main(["--search", "--dir", str(lit), "--limit", "5"])
+        assert rc == 1
+        assert "FAIL semantic_scholar:" in out.getvalue()
+        assert "rejected header value" in out.getvalue()
+        assert not any("semanticscholar" in c.full_url for c in calls), calls
+        for blob in (out.getvalue(), err.getvalue()):
+            assert "K\r" not in blob
+        log_text = (lit / "search" / "log.jsonl").read_text(encoding="utf-8")
+        assert "rejected header value" in log_text
+        assert "K\r" not in log_text and '"K"' not in log_text
+        assert not (lit / "search" / "semantic_scholar.json").exists()
+    # Crossref mailto path: same guard rejects before Request build.
+    with tempfile.TemporaryDirectory() as tmp, _f2_env(
+            OPENALEX_API_KEY=None, CROSSREF_MAILTO="m\r@x.example",
+            SEMANTIC_SCHOLAR_API_KEY=None, ), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+        out, err = io.StringIO(), io.StringIO()
+        with fake_urlopen(lambda url: (200, {}, "{}")) as calls:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = lit_fetch.main(["--search", "--dir", str(lit), "--limit", "5"])
+        assert rc == 1
+        assert "FAIL crossref:" in out.getvalue()
+        assert "rejected header value" in out.getvalue()
+        assert not any("api.crossref.org" in c.full_url for c in calls)
+        for blob in (out.getvalue(), err.getvalue()):
+            assert "m\r@x.example" not in blob and "@x.example" not in blob
+        log_text = (lit / "search" / "log.jsonl").read_text(encoding="utf-8")
+        assert "rejected header value" in log_text
+        assert "@x.example" not in log_text
+
+
+def test_f2_arxiv_pacing():
+    # I3: _sleep(3) before EVERY page fetch, including the first page
+    # (count-to-first-page gap).
+    events = []
+    real_sleep = lit_fetch._sleep
+
+    def recording_sleep(seconds):
+        events.append(("sleep", seconds))
+
+    lit_fetch._sleep = recording_sleep
+    try:
+        def handler(url, headers=None):
+            events.append(("fetch", url))
+            q = urllib.parse.parse_qs(
+                urllib.parse.urlparse(url).query)
+            if q.get("max_results") == ["1"]:
+                return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY, 10)
+            start = int(q.get("start", ["0"])[0])
+            # Page 1: one entry; page 2: one entry (paginates past 1).
+            return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY, 10)
+        with fake_http(handler):
+            cands, dropped, count = lit_fetch.arxiv_search(
+                ["q"], 2020, 2021, 5)
+        assert count == 10
+        # First fetch preceded by a sleep(3).
+        first_fetch = next(i for i, e in enumerate(events)
+                           if e[0] == "fetch")
+        assert ("sleep", 3) in events[:first_fetch], events
+        sleeps = [e for e in events if e == ("sleep", 3)]
+        fetches = [e for e in events if e[0] == "fetch"]
+        assert len(sleeps) >= len(fetches) >= 1, events
+        # Count-to-first-page gap: separate count call then search.
+        events2 = []
+        lit_fetch._sleep = lambda s: events2.append(("sleep", s))
+
+        def handler2(url, headers=None):
+            events2.append(("fetch", url))
+            return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY, 10)
+        with fake_http(handler2):
+            assert lit_fetch.arxiv_count(["q"], 2020, 2021) == 10
+            cands2, _d2, _c2 = lit_fetch.arxiv_search(
+                ["q"], 2020, 2021, 5)
+        first = next(i for i, e in enumerate(events2) if e[0] == "fetch")
+        assert events2[first + 1] == ("sleep", 3), events2
+    finally:
+        lit_fetch._sleep = real_sleep
+
+
 def test_f2_search_s2_no_key():
     with tempfile.TemporaryDirectory() as tmp, \
             _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
@@ -5692,6 +5846,9 @@ CHECKS = [
     test_f2_search_real_run_shapes,
     test_f2_search_protocol_failures_zero_calls,
     test_f2_search_s2_no_key,
+    test_f2_search_network_errors_contained,
+    test_f2_search_header_secret_guard,
+    test_f2_arxiv_pacing,
     test_f2_search_partial_failure_preserves_prior,
     test_f2_search_budget_exhausted_partial,
     test_f2_search_count_none_and_log_failure,
