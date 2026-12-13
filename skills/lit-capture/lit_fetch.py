@@ -717,8 +717,7 @@ PROTOCOL_UPSTREAM_LADDER = {
 PROTOCOL_SOURCE_BIAS_NOTES = {
     "openalex": ("Broad multidisciplinary index; topic and OA fields "
                  "machine-readable; legacy concepts field deprecated."),
-    "crossref": ("Metadata only for many records, no abstract guarantee; "
-                 "per-work `license[]` feeds rights bands."),
+    "crossref": "Metadata only for many records, no abstract guarantee; per-work `license[]` feeds rights bands.",
     "europepmc": ("Biomedical skew; full-text links present, licence field "
                   "absent on sampled records."),
     "arxiv": ("Preprints only; physics and CS skew; no peer-review signal."),
@@ -765,14 +764,20 @@ def apply_protocol_defaults(payload):
     payload.setdefault("schema_version", PROTOCOL_SCHEMA_VERSION)
     if "purpose_kind" not in payload:
         payload["purpose_kind"] = "answer_question"
-    defaults = PROTOCOL_PURPOSE_METHOD_DEFAULTS.get(payload.get("purpose_kind"))
+    purpose_kind = payload.get("purpose_kind")
+    defaults = (PROTOCOL_PURPOSE_METHOD_DEFAULTS.get(purpose_kind)
+                if isinstance(purpose_kind, str) else None)
     if defaults is not None and "method" not in payload:
         payload["method"] = defaults[0]
     if "reporting_standard" not in payload:
-        standard = defaults[1] if defaults is not None else None
-        if standard is None and payload.get("method") in PROTOCOL_METHOD_FAMILY:
+        method = payload.get("method")
+        if isinstance(method, str) and method in PROTOCOL_METHOD_FAMILY:
             standard = PROTOCOL_FAMILY_STANDARDS[
-                PROTOCOL_METHOD_FAMILY[payload["method"]]][0]
+                PROTOCOL_METHOD_FAMILY[method]][0]
+        elif "method" not in payload and defaults is not None:
+            standard = defaults[1]
+        else:
+            standard = None
         if standard is not None:
             payload["reporting_standard"] = standard
     payload.setdefault("truncations", [])
@@ -785,6 +790,7 @@ def apply_protocol_defaults(payload):
     elif isinstance(payload["sources"], list):
         for entry in payload["sources"]:
             if (isinstance(entry, dict) and "bias_note" not in entry
+                    and isinstance(entry.get("id"), str)
                     and entry.get("id") in PROTOCOL_SOURCE_BIAS_NOTES):
                 entry["bias_note"] = PROTOCOL_SOURCE_BIAS_NOTES[entry["id"]]
     if "scheme" not in payload:
@@ -799,6 +805,7 @@ def apply_protocol_defaults(payload):
     if isinstance(payload["eligibility"], dict):
         eligibility = payload["eligibility"]
         if ("logic" not in eligibility
+                and isinstance(payload.get("method"), str)
                 and payload.get("method") in PROTOCOL_METHOD_FAMILY):
             eligibility["logic"] = PROTOCOL_FAMILY_LOGIC[
                 PROTOCOL_METHOD_FAMILY[payload["method"]]]
@@ -874,7 +881,8 @@ def validate_protocol(protocol):
                     problems.append("upstream.ref must be a non-empty string")
     method = protocol.get("method")
     standard = protocol.get("reporting_standard")
-    if (method in PROTOCOL_METHOD_FAMILY
+    if (isinstance(method, str) and method in PROTOCOL_METHOD_FAMILY
+            and isinstance(standard, str)
             and standard in PROTOCOL_REPORTING_STANDARDS):
         allowed = PROTOCOL_FAMILY_STANDARDS[PROTOCOL_METHOD_FAMILY[method]]
         if standard not in allowed:
@@ -883,7 +891,8 @@ def validate_protocol(protocol):
                             + "; allowed: " + ", ".join(allowed))
     eligibility = protocol.get("eligibility")
     logic = eligibility.get("logic") if isinstance(eligibility, dict) else None
-    if (method in PROTOCOL_METHOD_FAMILY
+    if (isinstance(method, str) and method in PROTOCOL_METHOD_FAMILY
+            and isinstance(logic, str)
             and logic in PROTOCOL_ELIGIBILITY_LOGICS):
         expected = PROTOCOL_FAMILY_LOGIC[PROTOCOL_METHOD_FAMILY[method]]
         if logic != expected:
@@ -894,7 +903,7 @@ def validate_protocol(protocol):
         if isinstance(truncations, list) and not truncations:
             problems.append("truncations must be non-empty for method "
                             "'rapid_review'")
-    elif method in PROTOCOL_METHOD_FAMILY:
+    elif isinstance(method, str) and method in PROTOCOL_METHOD_FAMILY:
         if isinstance(truncations, list) and truncations:
             problems.append("truncations must be empty unless method is "
                             "'rapid_review'")
@@ -903,14 +912,15 @@ def validate_protocol(protocol):
         if "refresh_days" in protocol and refresh_days is None:
             problems.append("refresh_days must be an integer >= 1 for "
                             "method 'living_systematic_review'")
-    elif method in PROTOCOL_METHOD_FAMILY:
+    elif isinstance(method, str) and method in PROTOCOL_METHOD_FAMILY:
         if refresh_days is not None:
             problems.append("refresh_days must be null unless method is "
                             "'living_systematic_review'")
     upstream = protocol.get("upstream")
     if isinstance(upstream, dict):
         upstream_method = upstream.get("method")
-        if (method in PROTOCOL_METHODS
+        if (isinstance(method, str) and method in PROTOCOL_METHODS
+                and isinstance(upstream_method, str)
                 and upstream_method in PROTOCOL_METHODS
                 and upstream_method
                 not in PROTOCOL_UPSTREAM_LADDER.get(method, ())):
