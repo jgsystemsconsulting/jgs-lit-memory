@@ -3365,6 +3365,351 @@ def test_harvest_bad_anchor_writes_nothing():
         assert not lit.exists()
 
 
+# ---------------------------------------------------------------------------
+# checks: review protocol verbs and validator
+# ---------------------------------------------------------------------------
+
+def _forbidden_url(url):
+    raise AssertionError("protocol verbs must not call http_get: " + str(url))
+
+
+def _protocol_minimal(**over):
+    payload = {
+        "purpose": "Which QKD protocols demonstrated finite-key security "
+                   "in field trials?",
+        "eligibility": {
+            "include": ["field trial reporting finite-key security analysis"],
+        },
+    }
+    payload.update(over)
+    return payload
+
+
+def _run_main(args):
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = lit_fetch.main(args)
+        except SystemExit as exc:
+            return exc.code, out.getvalue(), err.getvalue()
+    return rc, out.getvalue(), err.getvalue()
+
+
+def _init_protocol(lit, payload_path):
+    with fake_http(_forbidden_url) as get:
+        rc, out, err = _run_main(
+            ["--init-protocol", "--file", payload_path, "--dir", str(lit)])
+    assert get.calls == []
+    return rc, out, err
+
+
+def _check_protocol(lit):
+    with fake_http(_forbidden_url) as get:
+        rc, out, err = _run_main(["--protocol-check", "--dir", str(lit)])
+    assert get.calls == []
+    return rc, out, err
+
+
+def _read_protocol(lit):
+    return json.loads((lit / "protocol.json").read_text(encoding="utf-8"))
+
+
+def _validated(payload):
+    proto = json.loads(json.dumps(payload))
+    lit_fetch.apply_protocol_defaults(proto)
+    proto["created"] = "2026-12-12T10:00:00Z"
+    return lit_fetch.validate_protocol(proto)
+
+
+def test_protocol_init_minimal_defaults():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        rc, out, err = _init_protocol(lit, write_payload(tmp, _protocol_minimal()))
+        assert rc == 0, out + err
+        assert "protocol written:" in out
+        assert "method=systematic_review" in out
+        assert "standard=PRISMA_2020" in out
+        proto = _read_protocol(lit)
+        assert proto["schema_version"] == 1
+        assert lit_fetch.PROTOCOL_CREATED_RE.match(proto["created"])
+        assert proto["purpose_kind"] == "answer_question"
+        assert proto["method"] == "systematic_review"
+        assert proto["reporting_standard"] == "PRISMA_2020"
+        assert proto["truncations"] == [] and proto["refresh_days"] is None
+        assert proto["upstream"] is None
+        assert proto["sources"] == [{
+            "id": "openalex",
+            "bias_note": "Broad multidisciplinary index; topic and OA fields "
+                         "machine-readable; legacy concepts field deprecated."}]
+        assert proto["scheme"] == {"id": "openalex_topics", "boundary": [],
+                                    "labels": []}
+        assert proto["eligibility"] == {
+            "logic": "focused_question",
+            "include": ["field trial reporting finite-key security analysis"],
+            "exclude": [], "year_from": None, "year_to": None, "languages": []}
+        assert proto["seeds"] == [] and proto["doe_cell_id"] is None
+        assert lit_fetch.validate_protocol(proto) == []
+        rc, out, err = _check_protocol(lit)
+        assert rc == 0 and out.strip() == "OK protocol", out
+
+
+def test_protocol_purpose_kind_rows():
+    rows = [
+        ("answer_question", {}, "systematic_review", "PRISMA_2020",
+         "focused_question"),
+        ("map_evidence", {}, "scoping_review", "PRISMA_ScR", "evidence_map"),
+        ("answer_fast", {"truncations": ["search at most two databases"]},
+         "rapid_review", "COCHRANE_RAPID", "focused_question"),
+        ("synthesise_reviews", {}, "umbrella_review", "PRISMA_2020",
+         "focused_question"),
+        ("explain_mechanism", {}, "realist_synthesis", "RAMESES",
+         "programme_theory"),
+        ("keep_current", {"refresh_days": 90}, "living_systematic_review",
+         "PRISMA_2020", "focused_question"),
+        ("measure_field", {}, "bibliometric_analysis", "NONE", "descriptive"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for i, (kind, extra, method, standard, logic) in enumerate(rows):
+            lit = root / ("row{0}".format(i)) / ".lit"
+            payload = _protocol_minimal(purpose_kind=kind)
+            payload.update(extra)
+            rc, out, err = _init_protocol(lit, write_payload(tmp, payload))
+            assert rc == 0, kind + ": " + out + err
+            proto = _read_protocol(lit)
+            assert proto["purpose_kind"] == kind, proto
+            assert proto["method"] == method, proto
+            assert proto["reporting_standard"] == standard, proto
+            assert proto["eligibility"]["logic"] == logic, proto
+            rc, out, err = _check_protocol(lit)
+            assert rc == 0 and out.strip() == "OK protocol", kind
+        # other invents no method: init fails and writes nothing
+        lit = root / "other" / ".lit"
+        rc, out, err = _init_protocol(
+            lit, write_payload(tmp, _protocol_minimal(purpose_kind="other")))
+        assert rc == 1 and "method is required" in out, out
+        assert not (lit / "protocol.json").exists()
+        # other with an explicit method takes its family standard and logic
+        lit = root / "other_explicit" / ".lit"
+        rc, out, err = _init_protocol(
+            lit, write_payload(tmp, _protocol_minimal(
+                purpose_kind="other", method="realist_synthesis")))
+        assert rc == 0, out + err
+        proto = _read_protocol(lit)
+        assert proto["method"] == "realist_synthesis"
+        assert proto["reporting_standard"] == "RAMESES"
+        assert proto["eligibility"]["logic"] == "programme_theory"
+
+
+def test_protocol_explicit_method_overrides_purpose_kind():
+    cases = [
+        ({"purpose_kind": "map_evidence", "method": "systematic_review"},
+         "systematic_review", "PRISMA_2020", "focused_question"),
+        ({"purpose_kind": "map_evidence", "method": "realist_synthesis"},
+         "realist_synthesis", "RAMESES", "programme_theory"),
+        ({"method": "scoping_review"}, "scoping_review", "PRISMA_ScR",
+         "evidence_map"),
+        ({"method": "realist_synthesis"}, "realist_synthesis", "RAMESES",
+         "programme_theory"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for i, (extra, method, standard, logic) in enumerate(cases):
+            lit = root / ("case{0}".format(i)) / ".lit"
+            rc, out, err = _init_protocol(
+                lit, write_payload(tmp, _protocol_minimal(**extra)))
+            assert rc == 0, out + err
+            proto = _read_protocol(lit)
+            assert proto["method"] == method, proto
+            assert proto["reporting_standard"] == standard, proto
+            assert proto["eligibility"]["logic"] == logic, proto
+        # unhashable explicit values accumulate problems, never crash
+        bad = ({"method": []}, {"method": {}}, {"purpose_kind": []},
+               {"reporting_standard": []})
+        for i, extra in enumerate(bad):
+            lit = root / ("bad{0}".format(i)) / ".lit"
+            rc, out, err = _init_protocol(
+                lit, write_payload(tmp, _protocol_minimal(**extra)))
+            assert rc == 1 and "FAIL protocol:" in out, (extra, out, err)
+            assert not (lit / "protocol.json").exists()
+
+
+def test_protocol_init_refuses_overwrite():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        rc, out, err = _init_protocol(lit, write_payload(tmp, _protocol_minimal()))
+        assert rc == 0, out + err
+        target = lit / "protocol.json"
+        before = target.read_bytes()
+        changed = _protocol_minimal(purpose="A different question entirely?")
+        rc, out, err = _init_protocol(lit, write_payload(tmp, changed))
+        assert rc == 1
+        assert "exists" in err and "--protocol-check" in err, err
+        assert target.read_bytes() == before
+        # refusal precedes payload read: even a missing payload refuses
+        rc, out, err = _init_protocol(lit, str(pathlib.Path(tmp) / "nope.json"))
+        assert rc == 1 and "exists" in err, err
+        assert target.read_bytes() == before
+
+
+def test_protocol_init_invalid_payloads():
+    cases = [
+        ({"bogus": 1}, "unknown key: bogus"),
+        ({"purpose_kind": "bogus"}, "illegal purpose_kind"),
+        ({"method": "bogus_method"}, "illegal method"),
+        ({"reporting_standard": "BOGUS"}, "illegal reporting_standard"),
+        ({"reporting_standard": "NONE"}, "'NONE' is not allowed"),
+        ({"eligibility": {"include": ["x"], "logic": "descriptive"}},
+         "eligibility.logic must be focused_question"),
+        ({"method": "rapid_review"}, "truncations must be non-empty"),
+        ({"method": "living_systematic_review"},
+         "refresh_days must be an integer"),
+        ({"upstream": {"method": "umbrella_review", "ref": "x"}},
+         "is not on the ladder"),
+        ({"sources": [{"id": "crossref"}]}, "sources must include openalex"),
+        ({"sources": [{"id": "openalex"}, {"id": "openalex"}]},
+         "duplicates source"),
+        ({"scheme": {"id": "openalex_topics", "boundary": ["X123"],
+                     "labels": []}}, "scheme.boundary[0]"),
+        ({"scheme": {"id": "openalex_topics", "boundary": [],
+                     "labels": ["a"]}}, "scheme.labels must be empty"),
+        ({"seeds": ["nope"]}, "seeds[0] must match PAPER_ID_RE"),
+        ({"eligibility": {"include": ["x"], "year_from": 2020,
+                          "year_to": 2010}}, "year_from must be <="),
+        ({"eligibility": {"include": ["x"], "languages": ["EN"]}},
+         "two-letter ISO 639-1"),
+        ({"truncations": ["only databases"]}, "truncations must be empty"),
+        ({"refresh_days": 30}, "refresh_days must be null"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for i, (extra, needle) in enumerate(cases):
+            lit = root / ("bad{0}".format(i)) / ".lit"
+            rc, out, err = _init_protocol(
+                lit, write_payload(tmp, _protocol_minimal(**extra)))
+            assert rc == 1, (extra, out)
+            assert "FAIL protocol:" in out and needle in out, (extra, out)
+            assert not (lit / "protocol.json").exists(), extra
+        # on-ladder control passes: systematic coupled to a scoping upstream
+        lit = root / "ladder" / ".lit"
+        rc, out, err = _init_protocol(
+            lit, write_payload(tmp, _protocol_minimal(
+                upstream={"method": "scoping_review", "ref": "map protocol"})))
+        assert rc == 0, out + err
+        rc, out, err = _check_protocol(lit)
+        assert rc == 0 and out.strip() == "OK protocol", out
+
+
+def test_protocol_problems_accumulate():
+    payload = _protocol_minimal(
+        bogus=1, reporting_standard="NONE", seeds=["nope"],
+        sources=[{"id": "crossref"}, {"id": "crossref"}],
+        scheme={"id": "openalex_topics", "boundary": ["BAD"],
+                "labels": ["a"]},
+        eligibility={"include": ["x"], "logic": "descriptive",
+                     "year_from": 2020, "year_to": 2010,
+                     "languages": ["EN"]})
+    expected = _validated(payload)
+    assert len(expected) >= 8, expected
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        rc, out, err = _init_protocol(lit, write_payload(tmp, payload))
+        assert rc == 1, out
+        lines = [line for line in out.splitlines()
+                 if line.startswith("FAIL protocol:")]
+        assert len(lines) == len(expected), (lines, expected)
+        for problem in expected:
+            assert "FAIL protocol: " + problem in out
+        assert not (lit / "protocol.json").exists()
+
+
+def test_protocol_init_requires_file():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        with fake_http(_forbidden_url) as get:
+            rc, out, err = _run_main(["--init-protocol", "--dir", str(lit)])
+        assert get.calls == []
+        assert rc == 2
+        assert "error:" in err and "--file" in err, err
+        assert not lit.exists()
+
+
+def test_protocol_check_missing_bad_valid():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        missing = root / "missing" / ".lit"
+        rc, out, err = _check_protocol(missing)
+        assert rc == 1 and "FAIL protocol: no protocol.json under" in out, out
+        assert not missing.exists()
+        lit = root / ".lit"
+        lit.mkdir()
+        (lit / "protocol.json").write_text("{bad json", encoding="utf-8")
+        rc, out, err = _check_protocol(lit)
+        assert rc == 1 and out.startswith("FAIL protocol:"), out
+        (lit / "protocol.json").write_text(
+            json.dumps({"purpose": "x"}), encoding="utf-8")
+        before = (lit / "protocol.json").read_bytes()
+        rc, out, err = _check_protocol(lit)
+        assert rc == 1 and "schema_version is required" in out, out
+        assert (lit / "protocol.json").read_bytes() == before
+        ok = root / "ok" / ".lit"
+        rc, out, err = _init_protocol(ok, write_payload(tmp, _protocol_minimal()))
+        assert rc == 0, out + err
+        before = (ok / "protocol.json").read_bytes()
+        rc, out, err = _check_protocol(ok)
+        assert rc == 0 and out.strip() == "OK protocol", out
+        assert (ok / "protocol.json").read_bytes() == before
+
+
+def test_protocol_created_replaced():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        payload = _protocol_minimal(created="1999-01-01T00:00:00Z")
+        rc, out, err = _init_protocol(lit, write_payload(tmp, payload))
+        assert rc == 0, out + err
+        proto = _read_protocol(lit)
+        assert proto["created"] != "1999-01-01T00:00:00Z"
+        assert lit_fetch.PROTOCOL_CREATED_RE.match(proto["created"])
+        rc, out, err = _check_protocol(lit)
+        assert rc == 0 and out.strip() == "OK protocol", out
+
+
+def test_protocol_symlinked_refused():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        outside = root / "outside.json"
+        outside.write_text(json.dumps({"purpose": "x"}), encoding="utf-8")
+        lit = root / ".lit"
+        lit.mkdir()
+        if not _symlink_or_skip(lit / "protocol.json", outside):
+            return  # platform cannot create symlinks; skip
+        before = outside.read_bytes()
+        rc, out, err = _check_protocol(lit)
+        assert rc == 1 and "is a symlink" in out, out
+        rc, out, err = _init_protocol(
+            lit, write_payload(tmp, _protocol_minimal()))
+        assert rc == 1 and "exists" in err, err
+        assert outside.read_bytes() == before
+
+
+def test_protocol_method_enum_families():
+    assert len(lit_fetch.PROTOCOL_METHODS) == 17
+    assert len(set(lit_fetch.PROTOCOL_METHODS)) == 17
+    assert len(lit_fetch.PROTOCOL_TYPOLOGY_METHODS) == 14
+    assert lit_fetch.PROTOCOL_EXTENSION_METHODS == (
+        "realist_synthesis", "living_systematic_review",
+        "bibliometric_analysis")
+    assert not (set(lit_fetch.PROTOCOL_TYPOLOGY_METHODS)
+                & set(lit_fetch.PROTOCOL_EXTENSION_METHODS))
+    flat = [m for members in lit_fetch.PROTOCOL_METHODS_BY_FAMILY.values()
+            for m in members]
+    assert sorted(flat) == sorted(lit_fetch.PROTOCOL_METHODS)
+    for slug in lit_fetch.PROTOCOL_METHODS:
+        assert flat.count(slug) == 1, slug
+        assert slug in lit_fetch.PROTOCOL_METHOD_FAMILY
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -3479,6 +3824,17 @@ CHECKS = [
     test_harvest_missing_anchor_fails_loud,
     test_harvest_bad_anchor_writes_nothing,
     test_harvest_apply_writes_seeds,
+    test_protocol_init_minimal_defaults,
+    test_protocol_purpose_kind_rows,
+    test_protocol_explicit_method_overrides_purpose_kind,
+    test_protocol_init_refuses_overwrite,
+    test_protocol_init_invalid_payloads,
+    test_protocol_problems_accumulate,
+    test_protocol_init_requires_file,
+    test_protocol_check_missing_bad_valid,
+    test_protocol_created_replaced,
+    test_protocol_symlinked_refused,
+    test_protocol_method_enum_families,
 ]
 
 
