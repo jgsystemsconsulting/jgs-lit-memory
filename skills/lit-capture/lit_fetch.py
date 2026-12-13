@@ -724,10 +724,10 @@ PROTOCOL_SOURCE_BIAS_NOTES = {
     "semantic_scholar": ("Keyed use only; keyless shared pool returned "
                          "HTTP 429."),
 }
-PROTOCOL_CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-PROTOCOL_TOPIC_RE = re.compile(r"^T\d+$")
-PROTOCOL_LANGUAGE_RE = re.compile(r"^[a-z]{2}$")
-PROTOCOL_DOE_CELL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+PROTOCOL_CREATED_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+PROTOCOL_TOPIC_RE = re.compile(r"^T[0-9]+\Z")
+PROTOCOL_LANGUAGE_RE = re.compile(r"^[a-z]{2}\Z")
+PROTOCOL_DOE_CELL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 
 assert len(PROTOCOL_METHODS) == 17 and len(set(PROTOCOL_METHODS)) == 17
 assert sorted(PROTOCOL_METHOD_FAMILY) == sorted(PROTOCOL_METHODS)

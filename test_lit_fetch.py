@@ -3693,6 +3693,74 @@ def test_protocol_symlinked_refused():
         assert outside.read_bytes() == before
 
 
+def test_protocol_final_review_cases():
+    user_scheme = {"id": "user_taxonomy", "boundary": [],
+                   "labels": ["trial", "lab"]}
+    cases = [
+        # user_taxonomy: labels non-empty strings, no dupes; boundary empty.
+        ({"scheme": {"id": "user_taxonomy", "boundary": [],
+                     "labels": ["trial", ""]}}, "scheme.labels[1]"),
+        ({"scheme": {"id": "user_taxonomy", "boundary": [],
+                     "labels": ["trial", "trial"]}},
+         "scheme.labels[1] duplicates label"),
+        ({"scheme": {"id": "user_taxonomy", "boundary": ["T123"],
+                     "labels": ["trial"]}},
+         "scheme.boundary must be empty for scheme 'user_taxonomy'"),
+        # nested unknown key inside a sources entry.
+        ({"sources": [{"id": "openalex", "api_key": "KEY"}]},
+         "sources[0].api_key is an unknown key"),
+        # method absent from the ladder takes no upstream at all.
+        ({"method": "scoping_review",
+          "upstream": {"method": "systematic_review", "ref": "map"}},
+         "is not on the ladder for method 'scoping_review'"),
+        # schema_version / created / doe_cell_id negatives.
+        ({"schema_version": 99}, "schema_version must be 1"),
+        ({"doe_cell_id": "bad id!"}, "doe_cell_id must be null"),
+        ({"doe_cell_id": "-leading-dash"}, "doe_cell_id must be null"),
+        # duplicate topic ids and duplicate seeds.
+        ({"scheme": {"id": "openalex_topics",
+                     "boundary": ["T123", "T123"], "labels": []}},
+         "scheme.boundary[1] duplicates topic"),
+        ({"seeds": ["W123", "W123"]}, "seeds[1] duplicates seed"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        for i, (extra, needle) in enumerate(cases):
+            lit = root / ("bad{0}".format(i)) / ".lit"
+            rc, out, err = _init_protocol(
+                lit, write_payload(tmp, _protocol_minimal(**extra)))
+            assert rc == 1, (extra, out)
+            assert "FAIL protocol:" in out and needle in out, (extra, out)
+            assert not (lit / "protocol.json").exists(), extra
+        # valid user_taxonomy control passes init and protocol-check.
+        lit = root / "taxonomy" / ".lit"
+        rc, out, err = _init_protocol(
+            lit, write_payload(tmp, _protocol_minimal(scheme=user_scheme)))
+        assert rc == 0, out + err
+        assert _read_protocol(lit)["scheme"] == user_scheme
+        rc, out, err = _check_protocol(lit)
+        assert rc == 0 and out.strip() == "OK protocol", out
+        # protocol-check on a non-object (list) JSON document FAILs.
+        lit = root / "listdoc" / ".lit"
+        lit.mkdir(parents=True)
+        (lit / "protocol.json").write_text("[1, 2, 3]", encoding="utf-8")
+        rc, out, err = _check_protocol(lit)
+        assert rc == 1 and "FAIL protocol: protocol must be an object" in out, out
+        # created negatives: init stamps over any payload value, so a bad
+        # stored created only fails --protocol-check on a hand-edited file.
+        for i, bad_created in enumerate(("2026-12-12",
+                                         "2026-12-12T10:00:00Z\n")):
+            lit = root / ("badcreated{0}".format(i)) / ".lit"
+            rc, out, err = _init_protocol(
+                lit, write_payload(tmp, _protocol_minimal()))
+            assert rc == 0, out + err
+            proto = _read_protocol(lit)
+            proto["created"] = bad_created
+            (lit / "protocol.json").write_text(
+                json.dumps(proto), encoding="utf-8")
+            rc, out, err = _check_protocol(lit)
+            assert rc == 1 and "created must be an ISO 8601" in out, out
+
 def test_protocol_method_enum_families():
     assert len(lit_fetch.PROTOCOL_METHODS) == 17
     assert len(set(lit_fetch.PROTOCOL_METHODS)) == 17
@@ -3834,6 +3902,7 @@ CHECKS = [
     test_protocol_check_missing_bad_valid,
     test_protocol_created_replaced,
     test_protocol_symlinked_refused,
+    test_protocol_final_review_cases,
     test_protocol_method_enum_families,
 ]
 
