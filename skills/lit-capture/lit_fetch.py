@@ -1772,10 +1772,76 @@ def _collapse(value):
 def _candidate_year(value):
     if isinstance(value, bool):
         return None
+    if isinstance(value, float):
+        # Integer-valued floats coerce; fractional floats must not truncate.
+        return int(value) if value.is_integer() else None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _closed_licences(values):
+    """Licence entries rebuilt to closed shape; malformed entries drop."""
+    closed = []
+    for entry in values:
+        if not isinstance(entry, dict):
+            continue
+        licence = entry.get("licence")
+        if not (isinstance(licence, str) and licence):
+            continue
+        applies_to = entry.get("applies_to")
+        delay_days = entry.get("delay_days")
+        if isinstance(delay_days, bool):
+            delay_days = None
+        elif isinstance(delay_days, float) and not delay_days.is_integer():
+            delay_days = None
+        elif delay_days is not None:
+            try:
+                delay_days = int(delay_days)
+            except (TypeError, ValueError, OverflowError):
+                delay_days = None
+        closed.append({
+            "licence": licence,
+            "applies_to": applies_to if isinstance(applies_to, str) and applies_to else None,
+            "delay_days": delay_days,
+        })
+    return closed
+
+
+def _closed_full_text_urls(values):
+    """Full-text URL entries rebuilt to closed shape; malformed entries drop."""
+    closed = []
+    for entry in values:
+        if not isinstance(entry, dict):
+            continue
+        url = entry.get("url")
+        if not (isinstance(url, str) and url):
+            continue
+        kind = entry.get("kind")
+        open_value = entry.get("open")
+        closed.append({
+            "url": url,
+            "kind": kind if isinstance(kind, str) and kind in (
+                "pdf", "html", "landing", "unknown") else "unknown",
+            "open": open_value if isinstance(open_value, bool) else None,
+        })
+    return closed
+
+
+def _closed_topic(value):
+    """primary_topic forced None unless it is _primary_topic-shaped output."""
+    if not isinstance(value, dict) or set(value) != {"id", "display_name"}:
+        return None
+    topic_id = value.get("id")
+    display_name = value.get("display_name")
+    if topic_id is not None and not (isinstance(topic_id, str) and topic_id):
+        return None
+    if display_name is not None and not (isinstance(display_name, str) and display_name):
+        return None
+    if topic_id is None and display_name is None:
+        return None
+    return {"id": topic_id, "display_name": display_name}
 
 
 def make_candidate(source, native_id, query, rank, ids=None, title=None,
@@ -1783,22 +1849,32 @@ def make_candidate(source, native_id, query, rank, ids=None, title=None,
                    primary_topic=None, oa=None, licences=None,
                    full_text_urls=None, source_url=None):
     """Closed candidate assembly: every key always present."""
-    given_ids = ids or {}
-    closed_ids = {field: given_ids.get(field) for field in CANDIDATE_ID_FIELDS}
-    given_oa = oa or {}
+    given_ids = ids if isinstance(ids, dict) else {}
+    closed_ids = {
+        field: (given_ids.get(field) if isinstance(given_ids.get(field), str)
+                and given_ids.get(field) else None)
+        for field in CANDIDATE_ID_FIELDS}
+    given_oa = oa if isinstance(oa, dict) else {}
+    is_oa = given_oa.get("is_oa")
     return {
         "source": source,
         "native_id": native_id,
         "ids": closed_ids,
         "title": _collapse(title),
-        "authors": list(authors) if authors else [],
+        "authors": [name for name in _list_or_empty(authors)
+                    if isinstance(name, str) and name],
         "year": _candidate_year(year),
         "language": language if isinstance(language, str) and language else None,
         "abstract": strip_tags(abstract) if isinstance(abstract, str) else None,
-        "primary_topic": primary_topic,
-        "oa": {"is_oa": given_oa.get("is_oa"), "oa_url": given_oa.get("oa_url")},
-        "licences": list(licences) if licences else [],
-        "full_text_urls": list(full_text_urls) if full_text_urls else [],
+        "primary_topic": _closed_topic(primary_topic),
+        "oa": {
+            "is_oa": is_oa if isinstance(is_oa, bool) else None,
+            "oa_url": (given_oa.get("oa_url")
+                       if isinstance(given_oa.get("oa_url"), str)
+                       and given_oa.get("oa_url") else None),
+        },
+        "licences": _closed_licences(_list_or_empty(licences)),
+        "full_text_urls": _closed_full_text_urls(_list_or_empty(full_text_urls)),
         "source_url": source_url,
         "found_by": {"source": source, "query": query, "rank": rank},
     }
@@ -1807,8 +1883,8 @@ def make_candidate(source, native_id, query, rank, ids=None, title=None,
 def normalize_candidates(payloads, normalize_one, query, rank_offset=0):
     """Map hit payloads, drop malformed, return (candidates, dropped)."""
     candidates, dropped = [], 0
-    for payload in payloads or []:
-        candidate = normalize_one(payload, query, rank_offset + len(candidates) + 1)
+    for raw_idx, payload in enumerate(_list_or_empty(payloads)):
+        candidate = normalize_one(payload, query, rank_offset + raw_idx + 1)
         if candidate is None:
             dropped += 1
         else:
@@ -1843,7 +1919,8 @@ def normalize_openalex_candidate(payload, query, rank):
              "arxiv": None, "pmid": None, "pmcid": None, "s2": None},
         title=payload.get("display_name"),
         authors=[name for name in (
-            author_display_name(item) for item in payload.get("authorships") or [])
+            author_display_name(item)
+            for item in _list_or_empty(payload.get("authorships")))
             if name],
         year=payload.get("publication_year"),
         language=payload.get("language"),
@@ -1863,6 +1940,7 @@ def openalex_search(query, filters, api_key, limit):
     warn_keyless("search", api_key)
     per_page = min(limit, 200)
     candidates, dropped, cursor, count = [], 0, "*", None
+    rank_offset = 0
     while len(candidates) < limit:
         url = openalex_search_url(query, filters, api_key, per_page, cursor)
         status, headers, body = http_get(url)
@@ -1871,18 +1949,24 @@ def openalex_search(query, filters, api_key, limit):
         envelope = json.loads(body)
         if not isinstance(envelope, dict):
             break
-        meta = envelope.get("meta") or {}
+        meta = envelope.get("meta")
+        if not isinstance(meta, dict):
+            meta = {}
         if count is None:
             count = meta.get("count")
-        page = envelope.get("results") or []
+        page = envelope.get("results")
+        if not isinstance(page, list):
+            break
         if not page:
             break
         room = limit - len(candidates)
+        page_payloads = page[:room]
         page_candidates, page_dropped = normalize_candidates(
-            page[:room], normalize_openalex_candidate, query,
-            rank_offset=len(candidates))
+            page_payloads, normalize_openalex_candidate, query,
+            rank_offset=rank_offset)
         candidates.extend(page_candidates)
         dropped += page_dropped
+        rank_offset += len(page_payloads)
         cursor = meta.get("next_cursor")
         if not cursor or len(candidates) >= limit:
             break
