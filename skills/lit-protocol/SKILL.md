@@ -38,7 +38,7 @@ repo root).
   `~/.claude/skills/jgs/lit-capture/lit_fetch.py` or
   `~/.gemini/extensions/jgs-lit-capture/lit_fetch.py`).
 
-## When use
+## When to use
 
 User wants to start a literature review or build a corpus on a
 topic ("start a review on X", "build a corpus on X", "set up a
@@ -61,7 +61,10 @@ python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --protocol-check
 `OK protocol` means a protocol exists. Report its method and
 purpose, and stop unless user asks to change it. A `FAIL protocol`
 line means no valid protocol exists yet, or the current file needs
-fixing. Continue to step 2 for a new protocol.
+fixing. Missing `protocol.json`: continue steps 2 to 6 to create
+one. Existing but invalid `protocol.json`: hand-edit it per each
+`FAIL protocol:` line, rerun `--protocol-check`, and skip steps 2
+to 6. Init refuses overwrite by design.
 
 2. Ask user for review purpose in one question. Classify purpose
    as a `purpose_kind` and state the default method and reporting
