@@ -6,7 +6,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/licence-MIT-green" alt="Licence: MIT">
   <img src="https://img.shields.io/badge/version-1.4.0-green" alt="Version 1.4.0">
-  <img src="https://img.shields.io/badge/skills-1-blueviolet" alt="1 skill">
+  <img src="https://img.shields.io/badge/skills-2-blueviolet" alt="2 skills">
   <img src="https://img.shields.io/badge/tested%20with-ZCode-8A2BE2" alt="Tested with ZCode">
   <img src="https://img.shields.io/badge/tested%20with-Claude%20Code-8A2BE2" alt="Tested with Claude Code">
 </p>
@@ -84,7 +84,7 @@ Do this in order.
     python install.py --agent cursor   # from the project that should receive the rule; writes .cursor/rules/lit-capture.mdc only
     --agent all installs user-global hosts only (zcode, claude, openclaw, copilot, codex, gemini). It does not install Cursor. Use it only if the user asked for every user-global host. Wrappers: install.sh, install.ps1. For Cursor, leave lit_fetch.py in this clone or in a native install. Do not copy it into .cursor/rules/.
 5. Verify by host. Do not apply the other host's check.
-    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (1 skill, matches SKILLS.md).
+    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (2 skills, matches SKILLS.md; lit-protocol carries SKILL.md only).
     - Cursor: the repo contains .cursor/rules/lit-capture.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
 6. After each capture, drain the brief queue with --enrich-pending and write briefs through the script (--brief-write). See docs/skill-usage.md. Do not stop at capture.
 7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: "Capture this one: 10.1038/nature12373".
@@ -93,6 +93,17 @@ Note the MIT licence in LICENSE.
 
 If a step fails (Python missing, wrong skill count on a non-Cursor install, install path refused, or a Cursor check that looks for lit_fetch.py inside .cursor/rules/), stop and report the exact failure and the README section that applies. Do not invent a layout.
 ```
+
+## Review protocols
+
+The `lit-protocol` skill sets up one machine-readable review protocol
+(`.lit/protocol.json`) per corpus. It records purpose, review method,
+reporting standard, declared sources, category scheme, eligibility
+logic, and seed set before any papers are captured. It ships
+`SKILL.md` only and runs the shared `lit_fetch.py` verbs
+`--init-protocol` and `--protocol-check`. A review protocol here
+means `.lit/protocol.json`. The corpus-kit completeness protocol
+is a different artefact.
 
 ## Usage
 

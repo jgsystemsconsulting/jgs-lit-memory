@@ -6,6 +6,18 @@
 Single-source history for jgs-lit-memory. Tags are three-component semver
 (`vMAJOR.MINOR.PATCH`).
 
+## [Unreleased]
+
+- New `lit-protocol` skill. It sets up one machine-readable review
+  protocol (`.lit/protocol.json`) per corpus before capture begins.
+  The skill ships `SKILL.md` only and runs the shared `lit_fetch.py`
+  verbs `--init-protocol` and `--protocol-check` offline.
+  `--init-protocol` fills defaults, stamps `created`, validates, and
+  refuses to overwrite an existing file. `--protocol-check` prints
+  `OK protocol` or one `FAIL protocol:` line per problem. Docs sync
+  in `SKILLS.md`, `README.md`, `docs/skill-usage.md`, and
+  `docs/data-architecture.md`. No version bump.
+
 ## [1.4.0] - 2026-12-11
 
 - `--brief-restub` creates the pending stub when the paper exists and the

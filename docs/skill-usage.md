@@ -17,6 +17,9 @@
   [other-agents.md](other-agents.md).
 - A project repo you run research conversations in. The `.lit/` corpus lives
   at that repo's root and is git-tracked there.
+- For review protocols (`--init-protocol`, `--protocol-check`): the `lit-capture`
+  skill installed, since `lit-protocol` ships `SKILL.md` only and runs the
+  shared `lit_fetch.py` script from that install.
 
 ## Install
 
@@ -142,12 +145,41 @@ dictated human notes this turn. After updating this repo, re-run
   graph/aliases.json      {"alias W-id": "canonical W-id"} recorded on 301 merges
   findings/<YYYY>-<slug>.md  optional human notes
   inbox.jsonl             offline capture queue
+  protocol.json           review protocol when the corpus has one; see below
   SKILL.md                generated corpus contract; never hand-edited
 ```
 
 All writes are atomic (temp file plus `os.replace`). A crash mid-batch
 leaves completed records on disk and never a half-written file. Edges are a
 full-rewrite idempotent union, so the next successful run heals partial runs.
+
+## Review protocols
+
+`lit-protocol` sets up the review protocol for a new corpus. The file
+`.lit/protocol.json` records purpose, review method, reporting
+standard, declared sources, category scheme, eligibility logic, and
+seed set. It is a review protocol, not a corpus-kit completeness
+protocol. The skill ships `SKILL.md` only and runs the shared
+`lit_fetch.py` script offline. Both verbs make no network calls.
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --protocol-check
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --init-protocol --file payload.json
+```
+
+`--init-protocol` reads an agent-written payload JSON file. It fills
+absent defaults, stamps `created`, validates the whole protocol,
+and writes `.lit/protocol.json`. It refuses to overwrite an existing
+file. Print output on success names the file written with its method
+and standard. A minimal payload needs only `purpose` and
+`eligibility.include`. The systematic-first defaults map a focused
+question to `systematic_review` with `PRISMA_2020`.
+
+`--protocol-check` is read-only. It prints `OK protocol` and exits 0
+when the file validates. It prints one `FAIL protocol:` line per
+problem and exits 1 when the file is missing, unreadable, invalid
+JSON, or fails validation. Run it before starting a new protocol to
+see whether one already exists, and after every hand edit.
 
 ## Limits
 
