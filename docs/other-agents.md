@@ -9,8 +9,10 @@ unchanged). Others need a format transform.
 
 `install.py` handles both. Default agent is **zcode** (flat
 `~/.zcode/skills/<skill>/`). That default is the binding delivery form for
-this pack: `lit_fetch.py` ships inside the skill folder, so the flat ZCode
-path (`~/.zcode/skills/lit-capture/lit_fetch.py`) is the one quoted in
+this pack: `lit_fetch.py` ships inside the lit-capture skill folder (the
+lit-protocol skill ships `SKILL.md` only and runs that shared script), so
+the flat ZCode path (`~/.zcode/skills/lit-capture/lit_fetch.py`) is the
+one quoted in
 `skills/lit-capture/SKILL.md`. The namespaced Claude Code target
 (`$CLAUDE_CONFIG_DIR/skills/jgs/<skill>/`) ships as a first-class
 `--agent claude` path. A pre-existing flat mirror (for example
@@ -42,9 +44,11 @@ the repo you want rules in.
 
 ## Native vs transform
 
-Native agents get the whole skill folder (`SKILL.md` plus
-`lit_fetch.py`). Transform agents (Cursor) get `SKILL.md` inlined into one
-`.mdc` rule; the script is not transformed, so Cursor installs reference the
+Native agents get the whole skill folder: lit-capture ships `SKILL.md`
+plus `lit_fetch.py`, while lit-protocol ships `SKILL.md` only and uses the
+shared lit-capture script. Transform agents (Cursor) get `SKILL.md`
+inlined into one `.mdc` rule per skill; the script is not transformed, so
+Cursor installs reference the
 cloned repo's copy or a native install elsewhere. Gemini gets an extension
 directory with `GEMINI.md`, `SKILL.md`, `gemini-extension.json`, and
 `lit_fetch.py`; the installed script lives at
