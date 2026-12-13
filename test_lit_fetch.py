@@ -2005,7 +2005,7 @@ def test_backoff_exhausted_redacts_key():
             assert "SECRET123" not in str(exc)
             assert "api_key=REDACTED" in str(exc)
     assert len(calls) == lit_fetch.MAX_ATTEMPTS
-    assert all("api_key=SECRET123" in u for u in calls)   # wire format unchanged
+    assert all("api_key=SECRET123" in u.full_url for u in calls)   # wire format unchanged
 
 
 def test_inbox_keyed_backoff_writes_no_key():
