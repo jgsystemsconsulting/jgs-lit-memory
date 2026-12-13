@@ -3995,10 +3995,446 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
     return exit_code
 
 
+# ---------------------------------------------------------------------------
+# --candidates: merge per-source search files into one deduplicated pool
+# ---------------------------------------------------------------------------
+
+def _candidate_rank(record):
+    """found_by.rank as int; malformed records sort last within source."""
+    found_by = record.get("found_by") if isinstance(record, dict) else None
+    rank = found_by.get("rank") if isinstance(found_by, dict) else None
+    if isinstance(rank, bool) or not isinstance(rank, int):
+        return 10 ** 9
+    return rank
+
+
+def _candidate_ladder_keys(record):
+    """Ladder keys for one record, highest first: doi, wid, then title+year.
+
+    Title key exists only when year is set and fold(title) has at least
+    three words (spec Merge and dedupe).
+    """
+    keys = []
+    ids = record.get("ids") if isinstance(record, dict) else None
+    if not isinstance(ids, dict):
+        ids = {}
+    doi = ids.get("doi")
+    if isinstance(doi, str) and doi:
+        keys.append("doi:" + doi)
+    wid = ids.get("openalex")
+    if isinstance(wid, str) and wid:
+        keys.append("wid:" + wid)
+    year = record.get("year") if isinstance(record, dict) else None
+    if isinstance(year, bool):
+        year = None
+    if year is not None:
+        folded = fold(record.get("title"))
+        if len(folded.split()) >= 3:
+            keys.append("title:{0}|{1}".format(folded, year))
+    return keys
+
+
+def _group_members_conflict_title(member_dois, record):
+    """True when a title-key hit meets a group carrying a different DOI.
+
+    Guards spec: a title match never joins two records whose ids.doi are
+    both non-null and differ. Checked against every member DOI.
+    """
+    record_doi = _record_doi(record)
+    if not record_doi:
+        return False
+    return any(doi != record_doi for doi in member_dois if doi)
+
+
+def _record_doi(record):
+    ids = record.get("ids") if isinstance(record, dict) else None
+    if not isinstance(ids, dict):
+        return None
+    doi = ids.get("doi")
+    return doi if isinstance(doi, str) and doi else None
+
+
+def _member_dois(members):
+    return [_record_doi(member) for member in members]
+
+
+def _candidate_first_non_null(members, values_of):
+    """First non-null value across members in priority order."""
+    for member in members:
+        value = values_of(member)
+        if value is not None:
+            return value
+    return None
+
+
+def _candidate_first_author_value(members):
+    for member in members:
+        authors = member.get("authors")
+        if isinstance(authors, list) and authors:
+            return list(authors)
+    return []
+
+
+def _candidate_union_entries(members, field):
+    """Union across members, first-seen order, exact duplicates dropped."""
+    seen, out = set(), []
+    for member in members:
+        values = member.get(field)
+        if not isinstance(values, list):
+            continue
+        for entry in values:
+            marker = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            out.append(entry)
+    return out
+
+
+def _assemble_candidate(members):
+    """Assemble one merged candidate (closed shape) from group members.
+
+    Members arrive in fixed source priority order, then found_by.rank.
+    """
+    ids_out = {}
+    for field in CANDIDATE_ID_FIELDS:
+        ids_out[field] = _candidate_first_non_null(
+            members, lambda m, f=field: (
+                m.get("ids") or {}).get(f)
+            if isinstance(m.get("ids"), dict) and (
+                m.get("ids") or {}).get(f) else None)
+    ids_conflict = False
+    for field in CANDIDATE_ID_FIELDS:
+        seen_values = set()
+        for member in members:
+            member_ids = member.get("ids")
+            if not isinstance(member_ids, dict):
+                continue
+            value = member_ids.get(field)
+            if isinstance(value, str) and value:
+                seen_values.add(value)
+        if len(seen_values) > 1:
+            ids_conflict = True
+            break
+    title = _candidate_first_non_null(
+        members, lambda m: m.get("title") if isinstance(
+            m.get("title"), str) and m.get("title") else None)
+    year = _candidate_first_non_null(
+        members, lambda m: m.get("year")
+        if not isinstance(m.get("year"), bool)
+        and m.get("year") is not None else None)
+    abstract = _candidate_first_non_null(
+        members, lambda m: m.get("abstract") if isinstance(
+            m.get("abstract"), str) and m.get("abstract") else None)
+    primary_topic = _candidate_first_non_null(
+        members, lambda m: m.get("primary_topic")
+        if isinstance(m.get("primary_topic"), dict) else None)
+    oa_values = []
+    for member in members:
+        oa = member.get("oa")
+        if isinstance(oa, dict) and isinstance(oa.get("is_oa"), bool):
+            oa_values.append(oa.get("is_oa"))
+    if any(oa_values):
+        is_oa = True
+    elif oa_values:
+        is_oa = False
+    else:
+        is_oa = None
+    oa_url = _candidate_first_non_null(
+        members, lambda m: (m.get("oa") or {}).get("oa_url")
+        if isinstance(m.get("oa"), dict)
+        and isinstance((m.get("oa") or {}).get("oa_url"), str)
+        and (m.get("oa") or {}).get("oa_url") else None)
+    first = members[0]
+    first_keys = _candidate_ladder_keys(first)
+    if first_keys:
+        key = first_keys[0]
+    else:
+        key = "{0}:{1}".format(first.get("source"), first.get("native_id"))
+    if ids_out.get("openalex"):
+        promote, ref = "wid", ids_out["openalex"]
+    elif ids_out.get("doi"):
+        promote, ref = "doi", "doi:" + ids_out["doi"]
+    elif title:
+        promote, ref = "title", "title:" + title
+    else:
+        promote, ref = "none", None
+    return {
+        "key": key,
+        "ids": ids_out,
+        "ids_conflict": ids_conflict,
+        "title": title,
+        "authors": _candidate_first_author_value(members),
+        "year": year,
+        "abstract": abstract,
+        "primary_topic": primary_topic,
+        "oa": {"is_oa": is_oa, "oa_url": oa_url},
+        "licences": _candidate_union_entries(members, "licences"),
+        "full_text_urls": _candidate_union_entries(
+            members, "full_text_urls"),
+        "found_by": [member.get("found_by") for member in members],
+        "members": [{"source": member.get("source"),
+                     "native_id": member.get("native_id")}
+                    for member in members],
+        "promote": promote,
+        "ref": ref,
+    }
+
+
+def _ordered_candidate_records(per_source_records):
+    """Flatten per-source records in PROTOCOL_SOURCE_IDS priority, then rank.
+
+    Accepts a {source_id: [records]} mapping or an iterable of
+    (source_id, records) pairs. Sources outside PROTOCOL_SOURCE_IDS keep
+    appended order after the known five.
+    """
+    if hasattr(per_source_records, "items"):
+        pairs = list(per_source_records.items())
+    else:
+        pairs = list(per_source_records or [])
+    by_source = {}
+    extra_order = []
+    for source_id, records in pairs:
+        if source_id not in by_source:
+            by_source[source_id] = []
+            if source_id not in PROTOCOL_SOURCE_IDS:
+                extra_order.append(source_id)
+        if isinstance(records, list):
+            by_source[source_id].extend(records)
+    ordered_sources = ([sid for sid in PROTOCOL_SOURCE_IDS
+                        if sid in by_source]
+                       + [sid for sid in extra_order
+                          if sid in by_source])
+    flat = []
+    for source_id in ordered_sources:
+        records = [r for r in by_source[source_id]
+                   if isinstance(r, dict)]
+        records.sort(key=_candidate_rank)
+        flat.extend(records)
+    return flat
+
+
+def _candidate_groups(per_source_records):
+    """Group records by ladder; returns (groups, merge_conflicts).
+
+    Groups never merge after creation. A record whose keys hit two
+    different groups joins the group found by its highest ladder key and
+    counts one conflict. A title-key hit meeting a group with a different
+    non-null DOI starts a new group and counts one conflict. A record
+    with no ladder key starts its own group and never joins.
+    """
+    records = _ordered_candidate_records(per_source_records)
+    groups = []  # list of member lists, creation order
+    key_to_group = {}
+    conflicts = 0
+    for record in records:
+        keys = _candidate_ladder_keys(record)
+        if not keys:
+            groups.append([record])
+            continue
+        hits = []  # (ladder position, key, group index), ladder order
+        for position, key in enumerate(keys):
+            if key in key_to_group:
+                hits.append((position, key, key_to_group[key]))
+        hit_groups = set(idx for _pos, _key, idx in hits)
+        title_blocked = False
+        if len(hits) == 1 and hits[0][1].startswith("title:"):
+            title_blocked = _group_members_conflict_title(
+                _member_dois(groups[hits[0][2]]), record)
+        if title_blocked:
+            conflicts += 1
+            idx = len(groups)
+            groups.append([record])
+            for key in keys:
+                key_to_group.setdefault(key, idx)
+            continue
+        if not hits:
+            idx = len(groups)
+            groups.append([record])
+            for key in keys:
+                key_to_group[key] = idx
+            continue
+        if len(hit_groups) > 1:
+            conflicts += 1
+        idx = hits[0][2]
+        groups[idx].append(record)
+        for key in keys:
+            key_to_group.setdefault(key, idx)
+    return groups, conflicts
+
+
+def merge_candidates(per_source_records):
+    """Merge per-source candidate records into deduplicated candidates.
+
+    Input: {source_id: [candidate records]} (or (source_id, records)
+    pairs). Records visited in PROTOCOL_SOURCE_IDS order, then
+    found_by.rank. Returns (candidates, merge_conflicts); already-captured
+    exclusion stays with verb_candidates, which owns corpus_keys.
+    """
+    groups, conflicts = _candidate_groups(per_source_records)
+    return [_assemble_candidate(members) for members in groups], conflicts
+
+
+def _candidate_group_captured(members, known_keys):
+    """True when any member matches corpus_keys (wid, doi, or folded title)."""
+    if not known_keys:
+        return False
+    for member in members:
+        ids = member.get("ids") if isinstance(member.get("ids"), dict) else {}
+        wid = ids.get("openalex")
+        if isinstance(wid, str) and wid and ("wid:" + wid) in known_keys:
+            return True
+        doi = ids.get("doi")
+        if isinstance(doi, str) and doi and ("doi:" + doi) in known_keys:
+            return True
+        title = member.get("title")
+        if isinstance(title, str) and title and (
+                "title:" + fold(title)) in known_keys:
+            return True
+    return False
+
+
+def _licence_signal(candidate):
+    """cc_licence / oa_no_licence / none per spec Pool file and report."""
+    for entry in candidate.get("licences") or []:
+        if not isinstance(entry, dict):
+            continue
+        licence = entry.get("licence")
+        if not isinstance(licence, str):
+            continue
+        lowered = licence.lower()
+        if "creativecommons.org" in lowered or lowered.startswith("cc"):
+            return "cc_licence"
+    oa = candidate.get("oa") if isinstance(candidate.get("oa"), dict) else {}
+    if oa.get("is_oa"):
+        return "oa_no_licence"
+    return "none"
+
+
+def verb_candidates(lit_dir, out_path):
+    """--candidates verb: merge search/<id>.json files into candidates.json.
+
+    Protocol load failure prints FAIL protocol lines and exits 1 with no
+    pool written (shared rule: any problem, no write). Readable protocol:
+    missing/unreadable source files print FAIL and contribute nothing;
+    the pool is written in both cases and exit is 0 only when every
+    protocol source was readable. No network; no papers/briefs/inbox/
+    index changes. --out escape exits 2 via confined_path before any read.
+    """
+    try:
+        pool_path = (confined_path(lit_dir, out_path) if out_path
+                     else confined_path(lit_dir, "candidates.json"))
+    except ValueError as exc:
+        print("error: " + str(exc), file=sys.stderr)
+        sys.exit(2)
+    protocol, problems = load_protocol(lit_dir)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return 1
+    declared = []
+    for entry in protocol.get("sources") or []:
+        if isinstance(entry, dict) and entry.get("id"):
+            declared.append(entry["id"])
+    per_source, per_source_counts, missing = {}, {}, []
+    exit_code = 0
+    for source_id in declared:
+        source_path = confined_path(lit_dir, "search",
+                                     "{0}.json".format(source_id))
+        try:
+            with open(source_path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            if not isinstance(payload, dict):
+                raise ValueError("search file is not a JSON object")
+            records = payload.get("records")
+            if not isinstance(records, list):
+                raise ValueError("search file records is not an array")
+        except (OSError, ValueError):
+            print("FAIL {0}: no search results; run --search "
+                  "--source {0}".format(source_id))
+            missing.append(source_id)
+            per_source[source_id] = []
+            per_source_counts[source_id] = {
+                "fetched": 0, "search_count": None}
+            exit_code = 1
+            continue
+        per_source[source_id] = records
+        fetched = payload.get("fetched")
+        if not _protocol_int(fetched):
+            fetched = len(records)
+        search_count = payload.get("count")
+        if not _protocol_int(search_count):
+            search_count = None
+        per_source_counts[source_id] = {
+            "fetched": fetched, "search_count": search_count}
+    groups, conflicts = _candidate_groups(per_source)
+    records_in = sum(len(records) for records in per_source.values())
+    known_keys = set()
+    papers_dir = Path(lit_dir) / "papers"
+    if papers_dir.exists():
+        known_keys = corpus_keys(papers_dir)
+    candidates, already_captured = [], 0
+    for members in groups:
+        if _candidate_group_captured(members, known_keys):
+            already_captured += 1
+            continue
+        candidates.append(_assemble_candidate(members))
+    by_promote = {"wid": 0, "doi": 0, "title": 0, "none": 0}
+    licence_signals = {"cc_licence": 0, "oa_no_licence": 0, "none": 0}
+    unmatched = 0
+    for candidate in candidates:
+        by_promote[candidate["promote"]] = (
+            by_promote.get(candidate["promote"], 0) + 1)
+        licence_signals[_licence_signal(candidate)] += 1
+        if not candidate["ids"].get("openalex"):
+            unmatched += 1
+    duplicates_merged = records_in - len(groups)
+    counts = {
+        "per_source": per_source_counts,
+        "missing_sources": missing,
+        "records_in": records_in,
+        "duplicates_merged": duplicates_merged,
+        "merge_conflicts": conflicts,
+        "already_captured": already_captured,
+        "candidates": len(candidates),
+        "unmatched": unmatched,
+        "by_promote": by_promote,
+        "licence_signals": licence_signals,
+    }
+    pool = {
+        "schema_version": 1,
+        "built_at": now_iso(),
+        "protocol_sources": declared,
+        "counts": counts,
+        "candidates": candidates,
+    }
+    atomic_write(pool_path, json.dumps(pool, indent=2,
+                                       ensure_ascii=False) + "\n")
+    for source_id in declared:
+        print("candidates {0}: fetched={1}".format(
+            source_id, per_source_counts[source_id]["fetched"]))
+    if missing:
+        print("candidates missing_sources: " + ",".join(missing))
+    print("candidates merged: {0}".format(duplicates_merged))
+    print("candidates conflicts: {0}".format(conflicts))
+    print("candidates already_captured: {0}".format(already_captured))
+    print("candidates candidates: {0}".format(len(candidates)))
+    print("candidates unmatched: {0}".format(unmatched))
+    print("candidates by_promote: wid={0} doi={1} title={2} none={3}".format(
+        by_promote.get("wid", 0), by_promote.get("doi", 0),
+        by_promote.get("title", 0), by_promote.get("none", 0)))
+    print("candidates licence_signals: cc_licence={0} "
+          "oa_no_licence={1} none={2}".format(
+              licence_signals["cc_licence"],
+              licence_signals["oa_no_licence"], licence_signals["none"]))
+    print("wrote {0}".format(pool_path))
+    return exit_code
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
-              "init_protocol", "protocol_check", "search")
+              "init_protocol", "protocol_check", "search", "candidates")
 
 
 def build_parser():
@@ -4016,9 +4452,11 @@ def build_parser():
                    help="anchor W-id file (JSON list or pipe-separated); two-layer snowball. Ranking: pool degree desc, cited_by_count desc, year desc, W-id asc")
     p.add_argument("--dry-run", action="store_true",
                    help="with --harvest: write ranked candidates only, no .lit writes; with --search: print count lines, write nothing")
-    p.add_argument("--out", help="candidates JSON path for --harvest --dry-run (default candidates.json)")
+    p.add_argument("--out", help="pool JSON path for --harvest --dry-run (default candidates.json in cwd) or --candidates (default candidates.json under --dir)")
     p.add_argument("--search", action="store_true",
                    help="run protocol-driven per-source searches; write search/<id>.json and search/log.jsonl")
+    p.add_argument("--candidates", action="store_true",
+                   help="merge search/<id>.json files into deduplicated candidates.json pool")
     p.add_argument("--source", action="append", metavar="ID", default=None,
                    help="with --search: run only this source id (repeatable)")
     p.add_argument("--limit", type=int, default=None,
@@ -4073,7 +4511,7 @@ def pick_verb(args):
         names.remove("title")   # --title is the required modifier of --arxiv
     if len(names) != 1:
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
-              "--ids/--harvest/--search/--inbox/--status/--check/--enrich-pending/"
+              "--ids/--harvest/--search/--candidates/--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
               "--audit/--merge/--init-protocol/--protocol-check",
               file=sys.stderr)
@@ -4135,6 +4573,16 @@ def validate_verb(args, verb):
     elif verb == "harvest":
         if args.source:
             print("error: --source needs --search", file=sys.stderr)
+            sys.exit(2)
+    elif verb == "candidates":
+        if args.dry_run or args.source:
+            print("error: --dry-run needs --harvest or --search; "
+                  "--source needs --search",
+                  file=sys.stderr)
+            sys.exit(2)
+        if args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP:
+            print("error: --per-anchor-cap needs --harvest",
+                  file=sys.stderr)
             sys.exit(2)
     else:
         if args.dry_run or args.out is not None or args.source:
@@ -4201,6 +4649,8 @@ def main(argv=None):
         elif verb == "search":
             return verb_search(lit_dir, api_key, args.dry_run, args.limit,
                                args.source)
+        elif verb == "candidates":
+            return verb_candidates(lit_dir, args.out)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":
