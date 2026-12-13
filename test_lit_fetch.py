@@ -1227,7 +1227,7 @@ def fake_http(handler):
     Restores the previous http_get on exit so checks stay order-safe."""
     calls = []
 
-    def get(url, timeout=30):
+    def get(url, timeout=30, headers=None):
         calls.append(url)
         return handler(url)
 
@@ -1270,7 +1270,7 @@ def fake_urlopen(handler):
 
     def urlopen(req, timeout=30):
         url = req.full_url
-        calls.append(url)
+        calls.append(req)
         result = handler(url)
         if isinstance(result, Exception):
             raise result
@@ -2367,7 +2367,7 @@ def test_http_get_host_pin():
         status, headers, body = lit_fetch.http_get(
             "https://api.openalex.org/works/W1")
     assert status == 200 and body == "BODY"
-    assert calls == ["https://api.openalex.org/works/W1"]
+    assert [req.full_url for req in calls] == ["https://api.openalex.org/works/W1"]
 
     def on_host_key(url):
         return (200, {}, "BODY",
@@ -2410,6 +2410,102 @@ def test_http_get_host_pin():
             raise AssertionError("expected URLError")
         except lit_fetch.urllib.error.URLError:
             pass
+
+
+def test_host_guard_allowlist():
+    # Five hosts allowed; lookalikes, http, userinfo, bad ports rejected.
+    for host in lit_fetch.ALLOWED_HOSTS:
+        lit_fetch._assert_host("https://%s/works?q=1" % host)
+    lit_fetch._assert_host("https://api.crossref.org:443/works")
+    bad = [
+        "https://api.openalex.org.evil.example/works",
+        "https://ebi.ac.uk/europepmc/webservices/rest/search",
+        "https://www.ebi.ac.uk.evil.example/search",
+        "http://api.openalex.org/works",
+        "https://user@api.openalex.org/works",
+        "https://user:pw@api.openalex.org/works",
+        "https://api.openalex.org:8443/works",
+        "https://api.openalex.org:notaport/works",
+        "https://notallowlisted.example/works",
+        "ftp://api.openalex.org/works",
+    ]
+    for url in bad:
+        try:
+            lit_fetch._assert_host(url)
+        except lit_fetch.urllib.error.URLError as exc:
+            assert "rejected URL" in str(exc), url
+        else:
+            raise AssertionError("host guard accepted " + url)
+    # Same-host rule: a second allowlisted host is still off-target.
+    lit_fetch._assert_host("https://api.crossref.org/works", "api.crossref.org")
+    try:
+        lit_fetch._assert_host("https://api.openalex.org/works", "api.crossref.org")
+    except lit_fetch.urllib.error.URLError:
+        pass
+    else:
+        raise AssertionError("same-host rule accepted cross-host URL")
+    # api_key stays redacted in rejection text.
+    try:
+        lit_fetch._assert_host("https://evil.example/works?api_key=SECRET123")
+    except lit_fetch.urllib.error.URLError as exc:
+        assert "SECRET123" not in str(exc)
+        assert "api_key=REDACTED" in str(exc)
+    else:
+        raise AssertionError("off-allowlist URL accepted")
+
+
+def test_redirect_repin_and_headers():
+    # Redirect hops re-pin before follow-up; headers merge over UA, stay secret.
+    handler = lit_fetch.PinnedRedirectHandler()
+
+    def redirect(req_url, newurl):
+        req = lit_fetch.urllib.request.Request(req_url)
+        return handler.redirect_request(req, None, 302, "Found", {}, newurl)
+
+    base = "https://api.semanticscholar.org/graph/v1/paper/search?q=1"
+    same = redirect(base, "https://api.semanticscholar.org/graph/v1/paper/search?q=2")
+    assert same is not None
+    assert same.full_url == "https://api.semanticscholar.org/graph/v1/paper/search?q=2"
+    rel = redirect("https://api.crossref.org/works?cursor=*", "/works?cursor=abc")
+    assert rel is not None and rel.full_url == "https://api.crossref.org/works?cursor=abc"
+    for newurl in ("https://api.openalex.org/works",
+                   "https://evil.example/steal",
+                   "http://api.semanticscholar.org/graph/v1/paper/search",
+                   "https://user@api.semanticscholar.org/graph/v1/paper/search",
+                   "https://api.semanticscholar.org:8443/graph/v1/paper/search"):
+        try:
+            redirect(base, newurl)
+        except lit_fetch.urllib.error.URLError as exc:
+            assert "rejected URL" in str(exc), newurl
+        else:
+            raise AssertionError("redirect hop not re-pinned: " + newurl)
+
+    def handler_fn(url):
+        return (200, {}, "{}")
+
+    with fake_urlopen(handler_fn) as calls:
+        status, headers, body = lit_fetch.http_get(
+            "https://api.semanticscholar.org/graph/v1/paper/search?q=x",
+            headers={"x-api-key": "SECRETKEY", "User-Agent": "custom-ua/2.0"})
+        assert status == 200
+        req = calls[0]
+        assert req.get_header("X-api-key") == "SECRETKEY"
+        assert req.get_header("User-agent") == "custom-ua/2.0"
+
+    def offhost(url):
+        return (200, {}, "body", "https://evil.example/works?api_key=SECRET999")
+
+    with fake_urlopen(offhost):
+        try:
+            lit_fetch.http_get(
+                "https://api.semanticscholar.org/graph/v1/paper/search?q=x",
+                headers={"x-api-key": "SECRETKEY"})
+        except lit_fetch.urllib.error.URLError as exc:
+            text = str(exc)
+        else:
+            raise AssertionError("off-host final URL accepted")
+    assert "SECRETKEY" not in text
+    assert "SECRET999" not in text
 
 
 def _ready_brief(wid, n_claims=3, **agent_over):
@@ -3856,6 +3952,8 @@ CHECKS = [
     test_brief_check_usage_gate,
     test_verb_ids_hostile_response_id,
     test_http_get_host_pin,
+    test_host_guard_allowlist,
+    test_redirect_repin_and_headers,
     test_index_brief_drain_follows_writes,
     test_paper_id_accepts_local,
     test_audit_problems,
