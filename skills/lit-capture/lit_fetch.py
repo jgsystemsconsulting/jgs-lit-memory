@@ -1934,9 +1934,18 @@ def normalize_openalex_candidate(payload, query, rank):
         source_url=OA_PREFIX + native_id)
 
 
-def openalex_count(query, filters, api_key):
-    """Count call (per-page=1, select=id); returns meta.count or None."""
-    warn_keyless("search", api_key)
+# Sentinel for "argument not supplied": lets verb_search pass resolved
+# Crossref headers (including None) without triggering the per-call note.
+_HEADERS_DEFAULT = object()
+
+
+def openalex_count(query, filters, api_key, warn=True):
+    """Count call (per-page=1, select=id); returns meta.count or None.
+
+    warn=False suppresses the keyless warning (verb_search warns once).
+    """
+    if warn:
+        warn_keyless("search", api_key)
     url = openalex_search_url(query, filters, api_key, 1, "*", select="id")
     status, headers, body = http_get(url)
     if headers.get("x-ratelimit-remaining") == "0":
@@ -1950,13 +1959,15 @@ def openalex_count(query, filters, api_key):
     return meta.get("count")
 
 
-def openalex_search(query, filters, api_key, limit):
+def openalex_search(query, filters, api_key, limit, warn=True):
     """Fetch OpenAlex --search pages; returns (candidates, dropped, count).
 
     Stops at limit, empty page, or null next_cursor; BudgetExhausted on
-    remaining 0 checked after each page.
+    remaining 0 checked after each page. warn=False suppresses the keyless
+    warning (verb_search warns once per run).
     """
-    warn_keyless("search", api_key)
+    if warn:
+        warn_keyless("search", api_key)
     per_page = min(limit, 200)
     candidates, dropped, cursor, count = [], 0, "*", None
     rank_offset = 0
@@ -2122,14 +2133,18 @@ def normalize_crossref_candidate(payload, query, rank):
         source_url=payload.get("URL"))
 
 
-def crossref_search(phrases, year_from, year_to, limit):
+def crossref_search(phrases, year_from, year_to, limit,
+                    headers=_HEADERS_DEFAULT):
     """Fetch Crossref --search pages; returns (candidates, dropped, count).
 
     Stops at limit or a short page (fewer items than rows); count is the
-    first page message.total-results.
+    first page message.total-results. headers=_HEADERS_DEFAULT resolves via
+    _crossref_headers() (prints absent-mailto note); pass resolved headers
+    (incl None) to suppress the note.
     """
     rows = min(limit, 1000)
-    headers = _crossref_headers()
+    if headers is _HEADERS_DEFAULT:
+        headers = _crossref_headers()
     query = " ".join(_phrase_list(phrases))
     candidates, dropped, cursor, count = [], 0, "*", None
     rank_offset = 0
@@ -2163,10 +2178,16 @@ def crossref_search(phrases, year_from, year_to, limit):
     return candidates, dropped, count
 
 
-def crossref_count(phrases, year_from, year_to):
-    """Crossref count call (rows=0, no cursor); returns total-results."""
+def crossref_count(phrases, year_from, year_to, headers=_HEADERS_DEFAULT):
+    """Crossref count call (rows=0, no cursor); returns total-results.
+
+    headers=_HEADERS_DEFAULT resolves via _crossref_headers(); pass resolved
+    headers (incl None) to suppress the absent-mailto note.
+    """
     url = crossref_search_url(phrases, year_from, year_to, 0, None)
-    status, headers, body = http_get(url, headers=_crossref_headers())
+    if headers is _HEADERS_DEFAULT:
+        headers = _crossref_headers()
+    status, _resp_headers, body = http_get(url, headers=headers)
     envelope = json.loads(body)
     if not isinstance(envelope, dict):
         return None
@@ -3733,7 +3754,6 @@ def _search_query_spec(source_id, protocol, api_key):
         params = {"search": query}
         if filters:
             params["filter"] = ",".join(filters)
-        params["per-page"] = str(SEARCH_DEFAULT_LIMIT)
         params["select"] = ("id,doi,display_name,publication_year,"
                             "authorships,language,open_access,"
                             "primary_location,primary_topic,"
@@ -3750,7 +3770,6 @@ def _search_query_spec(source_id, protocol, api_key):
             parts.append("until-pub-date:{0}-12-31".format(year_to))
         if parts:
             params["filter"] = ",".join(parts)
-        params["rows"] = str(SEARCH_DEFAULT_LIMIT)
         params["select"] = ("DOI,title,author,published,license,URL,"
                             "abstract,link,type")
         return ("crossref", (phrases, year_from, year_to),
@@ -3758,14 +3777,13 @@ def _search_query_spec(source_id, protocol, api_key):
                 crossref_notes(languages, boundary), query)
     if source_id == "europepmc":
         query = _europepmc_query(phrases, year_from, year_to)
-        params = {"query": query, "format": "json", "resultType": "core",
-                  "pageSize": str(SEARCH_DEFAULT_LIMIT)}
+        params = {"query": query, "format": "json", "resultType": "core"}
         return ("europepmc", (phrases, year_from, year_to),
                 _SEARCH_ENDPOINTS[source_id], params,
                 europepmc_notes(languages, boundary), query)
     if source_id == "arxiv":
         query = _arxiv_query(phrases, year_from, year_to)
-        params = {"search_query": query, "max_results": str(SEARCH_DEFAULT_LIMIT)}
+        params = {"search_query": query}
         return ("arxiv", (phrases, year_from, year_to),
                 _SEARCH_ENDPOINTS[source_id], params,
                 arxiv_notes(languages, boundary), query)
@@ -3782,26 +3800,10 @@ def _search_query_spec(source_id, protocol, api_key):
     if year:
         params["year"] = year
     params["fields"] = S2_FIELDS
-    params["limit"] = str(SEARCH_DEFAULT_LIMIT)
     return ("semantic_scholar", (phrases, year_from, year_to),
             _SEARCH_ENDPOINTS[source_id], params,
             semantic_scholar_notes(languages, boundary), query)
 
-
-def _search_params_for_limit(params, source_id, limit):
-    """Params copy with the page-size slot set to the run limit."""
-    page = dict(params)
-    if source_id == "openalex":
-        page["per-page"] = str(limit)
-    elif source_id == "crossref":
-        page["rows"] = str(limit)
-    elif source_id == "europepmc":
-        page["pageSize"] = str(limit)
-    elif source_id == "arxiv":
-        page["max_results"] = str(limit)
-    elif source_id == "semantic_scholar":
-        page["limit"] = str(limit)
-    return page
 
 
 def _search_redact(text, secrets):
@@ -3813,6 +3815,16 @@ def _search_redact(text, secrets):
     if mailto:
         out = out.replace(mailto, "<redacted>")
     return out
+
+
+def _search_log_append_silent(lit_dir, entry, secrets):
+    """Best-effort log append for fail paths; failures only reported."""
+    try:
+        _search_log_append(lit_dir, entry)
+    except Exception as exc:
+        reason = _search_redact(exc, secrets) or exc.__class__.__name__
+        print("note: search log append failed for {0}: {1}".format(
+            entry.get("source"), reason), file=sys.stderr)
 
 
 def _search_log_append(lit_dir, entry):
@@ -3847,11 +3859,9 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
     Per-source catch (BackoffExhausted, BudgetExhausted, ValueError incl.
     JSONDecodeError, xml ParseError, URLError): FAIL line, no file for that
     source this run, log fail line on real runs, continue others, exit 1.
-    Crossref mailto note-once: _crossref_headers prints per call inside the
-    adapters (lit_fetch.py adapter layer); resolved once here by setting a
-    run flag the adapters do not read -- see report note. ponytail: adapter
-    header param needed for a true once-per-run note; until then the note
-    repeats per Crossref call (count + fetch), same as bare adapter use.
+    Crossref headers resolved once here and passed to count+search (note
+    prints once per run); OpenAlex keyless warning issued once here and
+    suppressed on both adapter calls. Bare adapter calls keep defaults.
     """
     if limit is None:
         limit = SEARCH_DEFAULT_LIMIT
@@ -3865,11 +3875,6 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
         if isinstance(entry, dict) and entry.get("id"):
             declared.append(entry["id"])
     secrets = [api_key, s2_api_key()]
-    # ponytail: CROSSREF_MAILTO note-once needs an adapter-level header
-    # parameter in crossref_search/crossref_count (same file); verb_search
-    # cannot suppress adapter prints without it. Smallest honest approach:
-    # resolve mailto presence once here only to document the run state.
-    _mailto_present = bool(os.environ.get("CROSSREF_MAILTO"))
     exit_code = 0
     # --source filtering: undeclared ids FAIL and skip; order follows protocol.
     wanted = list(sources) if sources else []
@@ -3878,10 +3883,13 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
             print("FAIL {0}: not declared in protocol.json".format(sid))
             exit_code = 1
     selected = [sid for sid in declared if not wanted or sid in wanted]
+    crossref_headers = _crossref_headers() if "crossref" in selected else None
+    if "openalex" in selected:
+        warn_keyless("search", api_key)
     for source_id in selected:
         kind, args, endpoint, params, notes, found_by_query = _search_query_spec(
             source_id, protocol, api_key)
-        page_params = _search_params_for_limit(params, source_id, limit)
+        page_params = params
         query_display = found_by_query
         filters_display = []
         if source_id == "openalex":
@@ -3896,30 +3904,31 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
             if source_id == "semantic_scholar" and not s2_api_key():
                 raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
             if source_id == "openalex":
-                count = openalex_count(args[0], args[1], args[2])
+                count = openalex_count(args[0], args[1], args[2], warn=False)
             elif source_id == "crossref":
-                count = crossref_count(args[0], args[1], args[2])
+                count = crossref_count(args[0], args[1], args[2],
+                                       headers=crossref_headers)
             elif source_id == "europepmc":
                 count = europepmc_count(args[0], args[1], args[2])
             elif source_id == "arxiv":
                 count = arxiv_count(args[0], args[1], args[2])
             else:
                 count = semantic_scholar_count(args[0], args[1], args[2])
+            if count is None:
+                raise ValueError("count missing in {0} envelope".format(
+                    source_id))
         except (BackoffExhausted, BudgetExhausted, ValueError,
                 xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
             reason = _search_redact(exc, secrets) or exc.__class__.__name__
             print("FAIL {0}: {1}".format(source_id, reason))
             exit_code = 1
             if not dry_run:
-                try:
-                    _search_log_append(lit_dir, {
-                        "run_at": run_at, "source": source_id,
-                        "status": "fail", "endpoint": endpoint,
-                        "params": page_params, "count": count,
-                        "limit": limit, "fetched": 0, "notes": notes,
-                        "reason": reason})
-                except Exception:
-                    pass
+                _search_log_append_silent(lit_dir, {
+                    "run_at": run_at, "source": source_id,
+                    "status": "fail", "endpoint": endpoint,
+                    "params": page_params, "count": count,
+                    "limit": limit, "fetched": 0, "notes": notes,
+                    "reason": reason}, secrets)
             continue
         print(_search_count_line(source_id, count, limit, query_display,
                                  filters_display, notes))
@@ -3927,34 +3936,32 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
             continue
         try:
             if source_id == "openalex":
-                records, dropped, fetch_count = openalex_search(
-                    args[0], args[1], args[2], limit)
+                records, dropped, _fetch_total = openalex_search(
+                    args[0], args[1], args[2], limit, warn=False)
             elif source_id == "crossref":
-                records, dropped, fetch_count = crossref_search(
-                    args[0], args[1], args[2], limit)
+                records, dropped, _fetch_total = crossref_search(
+                    args[0], args[1], args[2], limit,
+                    headers=crossref_headers)
             elif source_id == "europepmc":
-                records, dropped, fetch_count = europepmc_search(
+                records, dropped, _fetch_total = europepmc_search(
                     args[0], args[1], args[2], limit)
             elif source_id == "arxiv":
-                records, dropped, fetch_count = arxiv_search(
+                records, dropped, _fetch_total = arxiv_search(
                     args[0], args[1], args[2], limit)
             else:
-                records, dropped, fetch_count = semantic_scholar_search(
+                records, dropped, _fetch_total = semantic_scholar_search(
                     args[0], args[1], args[2], limit)
         except (BackoffExhausted, BudgetExhausted, ValueError,
                 xml.etree.ElementTree.ParseError, urllib.error.URLError) as exc:
             reason = _search_redact(exc, secrets) or exc.__class__.__name__
             print("FAIL {0}: {1}".format(source_id, reason))
             exit_code = 1
-            try:
-                _search_log_append(lit_dir, {
-                    "run_at": run_at, "source": source_id,
-                    "status": "fail", "endpoint": endpoint,
-                    "params": page_params, "count": count,
-                    "limit": limit, "fetched": 0, "notes": notes,
-                    "reason": reason})
-            except Exception:
-                pass
+            _search_log_append_silent(lit_dir, {
+                "run_at": run_at, "source": source_id,
+                "status": "fail", "endpoint": endpoint,
+                "params": page_params, "count": count,
+                "limit": limit, "fetched": 0, "notes": notes,
+                "reason": reason}, secrets)
             continue
         fetched = len(records)
         payload = {
@@ -3973,16 +3980,16 @@ def verb_search(lit_dir, api_key, dry_run, limit, sources):
         try:
             atomic_write(target, json.dumps(payload, indent=2,
                                             ensure_ascii=False) + "\n")
-            _search_log_append(lit_dir, {
-                "run_at": run_at, "source": source_id, "status": "ok",
-                "endpoint": endpoint, "params": page_params,
-                "count": count, "limit": limit, "fetched": fetched,
-                "notes": notes, "reason": None})
         except Exception as exc:
             reason = _search_redact(exc, secrets) or exc.__class__.__name__
             print("FAIL {0}: {1}".format(source_id, reason))
             exit_code = 1
             continue
+        _search_log_append_silent(lit_dir, {
+            "run_at": run_at, "source": source_id, "status": "ok",
+            "endpoint": endpoint, "params": page_params,
+            "count": count, "limit": limit, "fetched": fetched,
+            "notes": notes, "reason": None}, secrets)
         print("wrote search/{0}.json: fetched={1} dropped={2}".format(
             source_id, fetched, dropped))
     return exit_code
