@@ -3469,6 +3469,294 @@ def _forbidden_url(url):
     raise AssertionError("protocol verbs must not call http_get: " + str(url))
 
 
+@contextlib.contextmanager
+def _f2_env(**values):
+    """Pin F2 env vars (OPENALEX_API_KEY default comes from the env at
+    parser build time); None removes the variable. Restores on exit."""
+    saved = {}
+    for name in ("OPENALEX_API_KEY", "CROSSREF_MAILTO",
+                 "SEMANTIC_SCHOLAR_API_KEY"):
+        saved[name] = os.environ.get(name)
+    try:
+        for name, value in values.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        yield
+    finally:
+        for name, prior in saved.items():
+            if prior is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = prior
+
+
+@contextlib.contextmanager
+def _f2_no_sleep():
+    """Patch lit_fetch._sleep (the renamed arXiv hook) to a no-op."""
+    prev = lit_fetch._sleep
+    lit_fetch._sleep = lambda seconds: None
+    try:
+        yield
+    finally:
+        lit_fetch._sleep = prev
+
+
+def _f2_protocol(sources, include=("quantum key distribution",),
+                 year_from=2020, year_to=2021, languages=(),
+                 boundary=("T10020",)):
+    """A validated protocol.json payload for --search/--candidates runs."""
+    payload = {
+        "purpose": "Which QKD protocols demonstrated finite-key security "
+                   "in field trials?",
+        "eligibility": {
+            "include": list(include),
+            "year_from": year_from,
+            "year_to": year_to,
+            "languages": list(languages),
+        },
+        "sources": [{"id": sid} for sid in sources],
+        "scheme": {"id": "openalex_topics",
+                   "boundary": list(boundary), "labels": []},
+    }
+    lit_fetch.apply_protocol_defaults(payload)
+    payload["created"] = "2026-12-13T00:00:00Z"
+    assert lit_fetch.validate_protocol(payload) == []
+    return payload
+
+
+def _f2_write_protocol(lit, payload):
+    lit.mkdir(parents=True, exist_ok=True)
+    (lit / "protocol.json").write_text(
+        json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _f2_tree_bytes(root):
+    """relpath -> bytes for every file under root (missing root -> {})."""
+    out = {}
+    if not root.exists():
+        return out
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            out[str(path.relative_to(root))] = path.read_bytes()
+    return out
+
+
+def _f2_openalex_hit(wid="W2741809807"):
+    return {
+        "id": "https://openalex.org/" + wid,
+        "doi": "https://doi.org/10.1038/NATURE12373",
+        "display_name": "A  sample\n study",
+        "publication_year": 2021,
+        "language": "en",
+        "authorships": [{"author": {"display_name": "Jane Doe"}}],
+        "open_access": {"is_oa": True,
+                        "oa_url": "https://example.org/paper.PDF"},
+        "primary_location": {
+            "license": "https://creativecommons.org/licenses/by/4.0/",
+            "version": "publishedVersion"},
+        "primary_topic": {"id": "https://openalex.org/T10020",
+                          "display_name": "Quantum cryptography",
+                          "score": 0.9},
+        "abstract_inverted_index": {"Quantum": [0], "key": [1],
+                                    "distribution": [2]},
+    }
+
+
+def _f2_crossref_hit():
+    return {
+        "DOI": "10.1038/NATURE12373",
+        "title": ["A sample study"],
+        "author": [{"given": "Jane", "family": "Doe"},
+                   {"name": "Solo Org"}],
+        "published": {"date-parts": [[2021, 6, 1]]},
+        "license": [
+            {"URL": "https://creativecommons.org/licenses/by/4.0/",
+             "content-version": "vor", "delay-in-days": 0},
+            {"URL": "https://publisher.example/terms",
+             "content-version": "am", "delay-in-days": 30}],
+        "URL": "https://doi.org/10.1038/nature12373",
+        "abstract": "<jats:p>Quantum <jats:bold>key</jats:bold> "
+                    "distribution &amp; more</jats:p>",
+        "link": [{"URL": "https://example.org/a.pdf",
+                  "content-type": "application/pdf"},
+                 {"URL": "https://example.org/b.html",
+                  "content-type": "text/html"}],
+        "type": "journal-article",
+    }
+
+
+def _f2_epmc_hit():
+    return {
+        "source": "MED", "id": "34876616",
+        "doi": "10.1038/nature12373",
+        "pmid": "34876616", "pmcid": "PMC9876543",
+        "title": "A sample <b>study</b>",
+        "authorList": {"author": [{"fullName": "Jane Doe"},
+                                  {"fullName": "Ravi Patel"}]},
+        "pubYear": "2021", "language": "eng",
+        "abstractText": "<p>Quantum key distribution &amp; more</p>",
+        "isOpenAccess": "Y", "license": "cc by",
+        "fullTextUrlList": {"fullTextUrl": [
+            {"url": "https://example.org/paper.PDF",
+             "documentStyle": "pdf", "availabilityCode": "OA"},
+            {"url": "https://doi.org/10.1038/nature12373",
+             "documentStyle": "doi", "availabilityCode": "S"},
+            {"url": "https://example.org/landing",
+             "documentStyle": "html", "availabilityCode": "X"}]},
+    }
+
+
+def _f2_arxiv_feed(entries_xml, total=2):
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom" '
+        'xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" '
+        'xmlns:arxiv="http://arxiv.org/schemas/atom">'
+        "<id>http://arxiv.org/api/feed-only-id</id>"
+        "<title>ArXiv query results</title>"
+        "<opensearch:totalResults>{0}</opensearch:totalResults>"
+        "{1}</feed>").format(total, entries_xml)
+
+
+_F2_ARXIV_ENTRY = (
+    "<entry>"
+    "<id>http://arxiv.org/abs/2401.00001v3</id>"
+    "<title>  A   sample\nstudy </title>"
+    "<summary>Quantum key distribution abstract.</summary>"
+    "<published>2024-01-15T00:00:00Z</published>"
+    "<author><name>Jane Doe</name></author>"
+    "<author><name>Ravi Patel</name></author>"
+    '<link href="https://arxiv.org/pdf/2401.00001" title="pdf"/>'
+    '<link rel="alternate" href="https://arxiv.org/abs/2401.00001"/>'
+    "<arxiv:doi>10.48550/arXiv.2401.00001</arxiv:doi>"
+    "</entry>")
+_F2_ARXIV_EMPTY_ENTRY = (
+    "<entry><title>No identifier entry</title>"
+    "<summary>Ignored.</summary>"
+    "<published>2024-02-01T00:00:00Z</published>"
+    "<author><name>Ghost Writer</name></author></entry>")
+
+
+def _f2_s2_hit():
+    return {
+        "paperId": "abc123paper",
+        "externalIds": {"DOI": "10.1038/NATURE12373",
+                        "ArXiv": "2401.00001v3",
+                        "PubMed": "34876616",
+                        "PubMedCentral": "PMC9876543"},
+        "title": "A sample study", "year": 2024,
+        "authors": [{"name": "Jane Doe"}, {"name": "Ravi Patel"}],
+        "abstract": "Quantum <b>key</b> distribution.",
+        "isOpenAccess": True,
+        "openAccessPdf": {"url": "https://example.org/paper.pdf",
+                          "license": "CC-BY", "status": "green"},
+        "url": "https://www.semanticscholar.org/paper/abc123paper",
+    }
+
+
+def _f2_candidate(source, native_id, rank=1, doi=None, wid=None, arxiv=None,
+                  pmid=None, pmcid=None, s2=None, title=None, authors=None,
+                  year=None, abstract=None, primary_topic=None, is_oa=None,
+                  oa_url=None, licences=None, full_text_urls=None):
+    return lit_fetch.make_candidate(
+        source, native_id, "q", rank,
+        ids={"doi": doi, "openalex": wid, "arxiv": arxiv,
+             "pmid": pmid, "pmcid": pmcid, "s2": s2},
+        title=title, authors=authors or [], year=year,
+        abstract=abstract, primary_topic=primary_topic,
+        oa={"is_oa": is_oa, "oa_url": oa_url},
+        licences=licences or [], full_text_urls=full_text_urls or [],
+        source_url="https://example.org/" + str(native_id))
+
+
+def _f2_raw_candidate(source, native_id, title, year):
+    """Hand-built record (bypasses make_candidate year coercion)."""
+    return {
+        "source": source, "native_id": native_id,
+        "ids": {"doi": None, "openalex": None, "arxiv": None,
+                "pmid": None, "pmcid": None, "s2": None},
+        "title": title, "authors": [], "year": year, "abstract": None,
+        "primary_topic": None, "oa": {"is_oa": None, "oa_url": None},
+        "licences": [], "full_text_urls": [],
+        "source_url": "https://example.org/" + native_id,
+        "found_by": {"source": source, "query": "q", "rank": 1},
+    }
+
+
+def _f2_search_handler(state):
+    """fake_http handler for full five-source --search runs.
+
+    state keys: urls (recorded), counts (per-source count overrides).
+    Each fetch page holds one good hit plus one malformed hit, so a real
+    run writes fetched=1 dropped=1 per source."""
+    counts = {"openalex": 11, "crossref": 12, "europepmc": 13,
+              "arxiv": 14, "semantic_scholar": 15}
+    counts.update(state.get("counts") or {})
+
+    def handler(url):
+        state["urls"].append(url)
+        parsed = urllib.parse.urlparse(url)
+        q = urllib.parse.parse_qs(parsed.query)
+        host = parsed.hostname
+        if host == "api.openalex.org":
+            if q.get("per-page") == ["1"]:
+                return 200, {}, json.dumps({
+                    "meta": {"count": counts["openalex"]}, "results": []})
+            return 200, {}, json.dumps({
+                "meta": {"count": counts["openalex"], "next_cursor": None},
+                "results": [_f2_openalex_hit(), {"id": "not-a-wid"}]})
+        if host == "api.crossref.org":
+            if q.get("rows") == ["0"]:
+                return 200, {}, json.dumps({"message": {
+                    "total-results": counts["crossref"], "items": []}})
+            return 200, {}, json.dumps({"message": {
+                "total-results": counts["crossref"],
+                "next-cursor": "cur2",
+                "items": [_f2_crossref_hit(), {"title": ["No DOI"]}]}})
+        if host == "www.ebi.ac.uk":
+            if q.get("resultType") == ["idlist"]:
+                return 200, {}, json.dumps(
+                    {"hitCount": counts["europepmc"]})
+            return 200, {}, json.dumps({
+                "hitCount": counts["europepmc"],
+                "resultList": {"result": [_f2_epmc_hit(),
+                                          {"title": "No source"}]}})
+        if host == "export.arxiv.org":
+            if q.get("max_results") == ["1"]:
+                return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY,
+                                                counts["arxiv"])
+            return 200, {}, _f2_arxiv_feed(
+                _F2_ARXIV_ENTRY + _F2_ARXIV_EMPTY_ENTRY, 2)
+        if host == "api.semanticscholar.org":
+            if q.get("limit") == ["1"]:
+                return 200, {}, json.dumps(
+                    {"total": counts["semantic_scholar"], "data": []})
+            return 200, {}, json.dumps({
+                "total": counts["semantic_scholar"],
+                "data": [_f2_s2_hit(), {"title": "No paperId"}]})
+        raise AssertionError("unexpected host " + str(host))
+
+    return handler
+
+
+def _f2_write_search(lit, source_id, records, fetched=None, count=50):
+    search_dir = lit / "search"
+    search_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1, "source": source_id,
+        "run_at": "2026-12-13T00:00:00Z",
+        "query": {"endpoint": "https://example.org/" + source_id,
+                  "params": {}},
+        "notes": [], "count": count,
+        "fetched": len(records) if fetched is None else fetched,
+        "dropped": 0, "records": records,
+    }
+    (search_dir / (source_id + ".json")).write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
 def _protocol_minimal(**over):
     payload = {
         "purpose": "Which QKD protocols demonstrated finite-key security "
@@ -3874,6 +4162,1324 @@ def test_protocol_method_enum_families():
         assert slug in lit_fetch.PROTOCOL_METHOD_FAMILY
 
 
+def test_f2_normalize_openalex_candidate():
+    cand = lit_fetch.normalize_openalex_candidate(
+        _f2_openalex_hit(), "q", 1)
+    assert cand == {
+        "source": "openalex", "native_id": "W2741809807",
+        "ids": {"doi": "10.1038/nature12373", "openalex": "W2741809807",
+                "arxiv": None, "pmid": None, "pmcid": None, "s2": None},
+        "title": "A sample study", "authors": ["Jane Doe"], "year": 2021,
+        "language": "en", "abstract": "Quantum key distribution",
+        "primary_topic": {"id": "T10020",
+                          "display_name": "Quantum cryptography"},
+        "oa": {"is_oa": True, "oa_url": "https://example.org/paper.PDF"},
+        "licences": [{"licence":
+                      "https://creativecommons.org/licenses/by/4.0/",
+                      "applies_to": "publishedVersion",
+                      "delay_days": None}],
+        "full_text_urls": [{"url": "https://example.org/paper.PDF",
+                            "kind": "pdf", "open": True}],
+        "source_url": "https://openalex.org/W2741809807",
+        "found_by": {"source": "openalex", "query": "q", "rank": 1},
+    }
+    flat, dropped = lit_fetch.normalize_candidates(
+        [{"id": "not-a-wid"}, "junk", _f2_openalex_hit()],
+        lit_fetch.normalize_openalex_candidate, "q")
+    assert dropped == 2 and len(flat) == 1
+    assert flat[0]["found_by"]["rank"] == 3
+    assert lit_fetch.normalize_openalex_candidate(
+        {"id": 7}, "q", 1) is None
+    sparse = lit_fetch.normalize_openalex_candidate(
+        {"id": "https://openalex.org/W1"}, "q", 1)
+    assert sparse["title"] is None and sparse["abstract"] is None
+    assert sparse["authors"] == [] and sparse["licences"] == []
+    assert sparse["oa"] == {"is_oa": None, "oa_url": None}
+    assert sparse["primary_topic"] is None
+    assert sparse["full_text_urls"] == []
+
+
+def test_f2_normalize_crossref_candidate():
+    cand = lit_fetch.normalize_crossref_candidate(_f2_crossref_hit(), "q", 2)
+    assert cand == {
+        "source": "crossref", "native_id": "10.1038/nature12373",
+        "ids": {"doi": "10.1038/nature12373", "openalex": None,
+                "arxiv": None, "pmid": None, "pmcid": None, "s2": None},
+        "title": "A sample study", "authors": ["Jane Doe", "Solo Org"],
+        "year": 2021, "language": None,
+        "abstract": "Quantum key distribution & more",
+        "primary_topic": None,
+        "oa": {"is_oa": True, "oa_url": None},
+        "licences": [
+            {"licence": "https://creativecommons.org/licenses/by/4.0/",
+             "applies_to": "vor", "delay_days": 0},
+            {"licence": "https://publisher.example/terms",
+             "applies_to": "am", "delay_days": 30}],
+        "full_text_urls": [
+            {"url": "https://example.org/a.pdf", "kind": "pdf",
+             "open": None},
+            {"url": "https://example.org/b.html", "kind": "unknown",
+             "open": None}],
+        "source_url": "https://doi.org/10.1038/nature12373",
+        "found_by": {"source": "crossref", "query": "q", "rank": 2},
+    }
+    flat, dropped = lit_fetch.normalize_candidates(
+        [{"title": ["No DOI"]}, "junk", _f2_crossref_hit()],
+        lit_fetch.normalize_crossref_candidate, "q")
+    assert dropped == 2 and len(flat) == 1
+    assert flat[0]["found_by"]["rank"] == 3
+    bare = lit_fetch.normalize_crossref_candidate(
+        {"DOI": "10.1/x"}, "q", 1)
+    assert bare["title"] is None and bare["year"] is None
+    assert bare["oa"] == {"is_oa": None, "oa_url": None}
+    no_cc = lit_fetch.normalize_crossref_candidate(
+        {"DOI": "10.1/x",
+         "license": [{"URL": "https://publisher.example/t"}]}, "q", 1)
+    assert no_cc["oa"]["is_oa"] is None and len(no_cc["licences"]) == 1
+
+
+def test_f2_normalize_europepmc_candidate():
+    cand = lit_fetch.normalize_europepmc_candidate(_f2_epmc_hit(), "q", 1)
+    assert cand == {
+        "source": "europepmc", "native_id": "MED:34876616",
+        "ids": {"doi": "10.1038/nature12373", "openalex": None,
+                "arxiv": None, "pmid": "34876616", "pmcid": "PMC9876543",
+                "s2": None},
+        "title": "A sample <b>study</b>",
+        "authors": ["Jane Doe", "Ravi Patel"], "year": 2021,
+        "language": "eng", "abstract": "Quantum key distribution & more",
+        "primary_topic": None,
+        "oa": {"is_oa": True, "oa_url": "https://example.org/paper.PDF"},
+        "licences": [{"licence": "cc by", "applies_to": None,
+                      "delay_days": None}],
+        "full_text_urls": [
+            {"url": "https://example.org/paper.PDF", "kind": "pdf",
+             "open": True},
+            {"url": "https://doi.org/10.1038/nature12373",
+             "kind": "landing", "open": False},
+            {"url": "https://example.org/landing", "kind": "html",
+             "open": None}],
+        "source_url": "https://europepmc.org/article/MED/34876616",
+        "found_by": {"source": "europepmc", "query": "q", "rank": 1},
+    }
+    flat, dropped = lit_fetch.normalize_candidates(
+        [{"title": "No source"}, "junk", _f2_epmc_hit()],
+        lit_fetch.normalize_europepmc_candidate, "q")
+    assert dropped == 2 and len(flat) == 1
+    assert flat[0]["found_by"]["rank"] == 3
+    fallback = lit_fetch.normalize_europepmc_candidate(
+        {"source": "PPR", "id": 12345, "title": "T",
+         "authorString": "Jane Doe, Ravi Patel.", "pubYear": 2024,
+         "isOpenAccess": "N"}, "q", 1)
+    assert fallback["native_id"] == "PPR:12345"
+    assert fallback["authors"] == ["Jane Doe", "Ravi Patel"]
+    assert fallback["oa"] == {"is_oa": False, "oa_url": None}
+    unknown_oa = lit_fetch.normalize_europepmc_candidate(
+        {"source": "MED", "id": "1", "isOpenAccess": "X"}, "q", 1)
+    assert unknown_oa["oa"]["is_oa"] is None
+
+
+def test_f2_normalize_arxiv_candidate():
+    entries, total = lit_fetch._parse_arxiv_feed(
+        _f2_arxiv_feed(_F2_ARXIV_ENTRY + _F2_ARXIV_EMPTY_ENTRY, 2))
+    assert total == 2 and len(entries) == 2
+    cand = lit_fetch.normalize_arxiv_candidate(entries[0], "q", 1)
+    assert cand == {
+        "source": "arxiv", "native_id": "2401.00001",
+        "ids": {"doi": "10.48550/arxiv.2401.00001", "openalex": None,
+                "arxiv": "2401.00001", "pmid": None, "pmcid": None,
+                "s2": None},
+        "title": "A sample study",
+        "authors": ["Jane Doe", "Ravi Patel"], "year": 2024,
+        "language": None, "abstract": "Quantum key distribution abstract.",
+        "primary_topic": None,
+        "oa": {"is_oa": True, "oa_url": "https://arxiv.org/pdf/2401.00001"},
+        "licences": [],
+        "full_text_urls": [
+            {"url": "https://arxiv.org/pdf/2401.00001", "kind": "pdf",
+             "open": True},
+            {"url": "https://arxiv.org/abs/2401.00001", "kind": "landing",
+             "open": True}],
+        "source_url": "https://arxiv.org/abs/2401.00001",
+        "found_by": {"source": "arxiv", "query": "q", "rank": 1},
+    }
+    assert lit_fetch.normalize_arxiv_candidate(entries[1], "q", 2) is None
+    cands, dropped = lit_fetch.normalize_candidates(
+        entries, lit_fetch.normalize_arxiv_candidate, "q")
+    assert dropped == 1 and len(cands) == 1
+    for variant, expect in ((("2401.00001v10"), "2401.00001"),
+                            (("hep-th/9901001v2"), "hep-th/9901001"),
+                            (("2401.00001"), "2401.00001")):
+        feed = _f2_arxiv_feed(_F2_ARXIV_ENTRY.replace("2401.00001v3",
+                                                     variant))
+        got, _total = lit_fetch._parse_arxiv_feed(feed)
+        assert lit_fetch.normalize_arxiv_candidate(
+            got[0], "q", 1)["native_id"] == expect
+
+
+def test_f2_normalize_semanticscholar_candidate():
+    cand = lit_fetch.normalize_s2_candidate(_f2_s2_hit(), "q", 1)
+    assert cand == {
+        "source": "semantic_scholar", "native_id": "abc123paper",
+        "ids": {"doi": "10.1038/nature12373", "openalex": None,
+                "arxiv": "2401.00001", "pmid": "34876616",
+                "pmcid": "PMC9876543", "s2": "abc123paper"},
+        "title": "A sample study",
+        "authors": ["Jane Doe", "Ravi Patel"], "year": 2024,
+        "language": None, "abstract": "Quantum key distribution.",
+        "primary_topic": None,
+        "oa": {"is_oa": True, "oa_url": "https://example.org/paper.pdf"},
+        "licences": [{"licence": "CC-BY", "applies_to": "green",
+                      "delay_days": None}],
+        "full_text_urls": [{"url": "https://example.org/paper.pdf",
+                            "kind": "pdf", "open": True}],
+        "source_url": "https://www.semanticscholar.org/paper/abc123paper",
+        "found_by": {"source": "semantic_scholar", "query": "q",
+                     "rank": 1},
+    }
+    flat, dropped = lit_fetch.normalize_candidates(
+        [{"title": "No paperId"}, "junk", _f2_s2_hit()],
+        lit_fetch.normalize_s2_candidate, "q")
+    assert dropped == 2 and len(flat) == 1
+    assert flat[0]["found_by"]["rank"] == 3
+    sparse = lit_fetch.normalize_s2_candidate(
+        {"paperId": "p1", "isOpenAccess": "yes"}, "q", 1)
+    assert sparse["oa"]["is_oa"] is None
+    assert sparse["source_url"] == (
+        "https://www.semanticscholar.org/paper/p1")
+    assert lit_fetch.normalize_s2_candidate(
+        {"paperId": "  "}, "q", 1) is None
+
+
+def test_f2_adapter_fetch_counts_and_guards():
+    with _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+                 SEMANTIC_SCHOLAR_API_KEY="s2key"), _f2_no_sleep():
+        state = {"urls": [], "headers": []}
+
+        def handler(url, headers=None):
+            state["urls"].append(url)
+            state["headers"].append(headers)
+            parsed = urllib.parse.urlparse(url)
+            q = urllib.parse.parse_qs(parsed.query)
+            host = parsed.hostname
+            if host == "api.openalex.org":
+                if q.get("per-page") == ["1"]:
+                    assert q.get("select") == ["id"]
+                    return 200, {}, json.dumps(
+                        {"meta": {"count": 7}, "results": []})
+                return 200, {}, json.dumps({
+                    "meta": {"count": 7, "next_cursor": None},
+                    "results": [_f2_openalex_hit()]})
+            if host == "api.crossref.org":
+                if q.get("rows") == ["0"]:
+                    assert "cursor" not in q
+                    return 200, {}, json.dumps(
+                        {"message": {"total-results": 8, "items": []}})
+                return 200, {}, json.dumps({"message": {
+                    "total-results": 8, "next-cursor": "cur2",
+                    "items": [_f2_crossref_hit()]}})
+            if host == "www.ebi.ac.uk":
+                if q.get("resultType") == ["idlist"]:
+                    assert q.get("pageSize") == ["1"]
+                    return 200, {}, json.dumps({"hitCount": 9})
+                return 200, {}, json.dumps({
+                    "hitCount": 9,
+                    "resultList": {"result": [_f2_epmc_hit()]}})
+            if host == "export.arxiv.org":
+                if q.get("max_results") == ["1"]:
+                    assert q.get("start") == ["0"]
+                    return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY, 10)
+                return 200, {}, _f2_arxiv_feed(_F2_ARXIV_ENTRY, 1)
+            if host == "api.semanticscholar.org":
+                if q.get("limit") == ["1"]:
+                    return 200, {}, json.dumps({"total": 11, "data": []})
+                return 200, {}, json.dumps(
+                    {"total": 11, "data": [_f2_s2_hit()]})
+            raise AssertionError("unexpected host " + str(host))
+
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(handler):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                assert lit_fetch.openalex_count('"q kd"', [], None,
+                                                warn=False) == 7
+                cands, dropped, count = lit_fetch.openalex_search(
+                    '"q kd"', [], None, 5, warn=False)
+                assert (len(cands), dropped, count) == (1, 0, 7)
+                assert lit_fetch.crossref_count(["q"], 2020, 2021,
+                                                headers=None) == 8
+                cands, dropped, count = lit_fetch.crossref_search(
+                    ["q"], 2020, 2021, 5, headers=None)
+                assert (len(cands), dropped, count) == (1, 0, 8)
+                assert lit_fetch.europepmc_count(["q"], 2020, 2021) == 9
+                cands, dropped, count = lit_fetch.europepmc_search(
+                    ["q"], 2020, 2021, 5)
+                assert (len(cands), dropped, count) == (1, 0, 9)
+                assert lit_fetch.arxiv_count(["q"], 2020, 2021) == 10
+                cands, dropped, count = lit_fetch.arxiv_search(
+                    ["q"], 2020, 2021, 5)
+                assert (len(cands), dropped, count) == (1, 0, 1)
+                assert lit_fetch.semantic_scholar_count(
+                    ["q"], 2020, 2021) == 11
+                cands, dropped, count = lit_fetch.semantic_scholar_search(
+                    ["q"], 2020, 2021, 5)
+                assert (len(cands), dropped, count) == (1, 0, 11)
+        # House fake_http passes only the URL to the handler (headers are
+        # dropped by design), so prove the x-api-key header at the
+        # http_get seam directly instead.
+        s2_calls = [u for u in state["urls"] if "semanticscholar" in u]
+        assert s2_calls and all("s2key" not in u for u in s2_calls)
+        seen_headers = []
+        real_http_get = lit_fetch.http_get
+
+        def capture_http_get(url, timeout=lit_fetch.TIMEOUT, headers=None):
+            seen_headers.append(headers)
+            return real_http_get(url, timeout=timeout, headers=headers)
+
+        def redirect_handler(url, headers=None):
+            if "semanticscholar" in url:
+                return 200, {}, '{"total": 1, "data": []}'
+            return 200, {}, "{}"
+
+        with fake_urlopen(redirect_handler):
+            lit_fetch.http_get = capture_http_get
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    assert lit_fetch.semantic_scholar_count(
+                        ["q"], 2020, 2021) == 1
+            finally:
+                lit_fetch.http_get = real_http_get
+        assert seen_headers == [{"x-api-key": "s2key"}]
+        # bare crossref calls keep the per-call absent-mailto note.
+        with fake_http(lambda url, headers=None: (200, {}, "{}")):
+            err2 = io.StringIO()
+            with contextlib.redirect_stderr(err2):
+                lit_fetch.crossref_count(["q"], None, None)
+                lit_fetch.crossref_search(["q"], None, None, 1)
+            assert err2.getvalue().count(
+                "crossref without CROSSREF_MAILTO") == 2
+
+
+def test_f2_http_get_final_url_same_host():
+    # Spec item 2 final-URL clause through http_get itself (the direct
+    # _assert_host battery lives in test_host_guard_allowlist).
+    # fake_urlopen handler form: (status, headers, body, final_url).
+    for final_url in ("https://api.crossref.org/works?x=1",
+                      "https://evil.example/works?api_key=OASECRET"):
+        with fake_urlopen(lambda url, _f=final_url: (200, {}, "{}", _f)):
+            try:
+                lit_fetch.http_get(
+                    "https://api.openalex.org/works?api_key=OASECRET")
+                raise AssertionError("expected URLError for " + final_url)
+            except urllib.error.URLError as exc:
+                assert "OASECRET" not in str(exc), str(exc)
+    with fake_urlopen(
+            lambda url: (200, {}, "{}",
+                         "https://api.openalex.org/works?api_key=OASECRET")):
+        with contextlib.redirect_stderr(io.StringIO()):
+            status, _h, _b = lit_fetch.http_get(
+                "https://api.openalex.org/works?api_key=OASECRET")
+        assert status == 200
+
+
+def test_f2_secrets_never_in_outputs():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OASECRETKEY",
+                    CROSSREF_MAILTO="mailto-secret@example.org",
+                    SEMANTIC_SCHOLAR_API_KEY="S2SECRETKEY"), \
+            _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            lit_fetch.PROTOCOL_SOURCE_IDS, languages=("en",)))
+        state = {"urls": []}
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.main([
+                    "--search", "--dir", str(lit),
+                    "--api-key", "OASECRETKEY", "--limit", "5"])
+        stdout, stderr = out.getvalue(), err.getvalue()
+        assert rc == 0, stdout + stderr
+        secrets = ("OASECRETKEY", "S2SECRETKEY",
+                   "mailto-secret@example.org", "x-api-key")
+        for secret in secrets:
+            assert secret not in stdout, secret
+            assert secret not in stderr, secret
+        blob = ""
+        for path in sorted((lit / "search").glob("*")):
+            blob += path.read_text(encoding="utf-8")
+        for secret in secrets:
+            assert secret not in blob, secret
+        assert lit_fetch.crossref_user_agent() == (
+            "lit_fetch/1.0 (jgs-lit-memory; "
+            "mailto:mailto-secret@example.org)")
+        assert "mailto-secret@example.org" == "mailto-secret@example.org"
+        assert all("mailto-secret@example.org" not in u
+                   for u in state["urls"])
+        assert all("OASECRETKEY" not in u or "api_key=OASECRETKEY" in u
+                   for u in state["urls"])
+        log_lines = (lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()
+        assert len(log_lines) == 5
+        for line in log_lines:
+            entry = json.loads(line)
+            assert "params" in entry
+            for banned in ("api_key", "per-page", "rows", "pageSize",
+                           "max_results", "limit", "cursor",
+                           "cursorMark", "start", "offset"):
+                assert banned not in entry["params"], (banned, entry)
+        boom = lit_fetch.BackoffExhausted(
+            "https://api.crossref.org/works?api_key=OASECRETKEY")
+        assert "OASECRETKEY" not in str(boom)
+        handler = _f2_search_handler({"urls": []})
+
+        def exploding(url, headers=None):
+            if "api.crossref.org" in url:
+                raise lit_fetch.BackoffExhausted(url)
+            return handler(url)
+
+        out2, err2 = io.StringIO(), io.StringIO()
+        with fake_http(exploding):
+            with contextlib.redirect_stdout(out2), \
+                    contextlib.redirect_stderr(err2):
+                rc2 = lit_fetch.verb_search(lit, "OASECRETKEY", False, 5,
+                                            ["crossref"])
+        assert rc2 == 1
+        assert "OASECRETKEY" not in out2.getvalue()
+        assert "S2SECRETKEY" not in out2.getvalue()
+        assert "mailto-secret@example.org" not in out2.getvalue()
+        last = json.loads((lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()[-1])
+        assert last["status"] == "fail" and "OASECRETKEY" not in json.dumps(last)
+
+
+def test_f2_query_translation():
+    proto = _f2_protocol(
+        lit_fetch.PROTOCOL_SOURCE_IDS,
+        include=('quantum "key" distribution', "qkd trials"),
+        year_from=2020, year_to=2021, languages=("en", "fr"),
+        boundary=("T10020", "T20001"))
+    kind, args, endpoint, params, notes, fbq = \
+        lit_fetch._search_query_spec("openalex", proto, "KEY")
+    assert kind == "openalex" and endpoint == "https://api.openalex.org/works"
+    assert args[0] == '"quantum key distribution" OR "qkd trials"'
+    assert params["search"] == args[0]
+    assert params["filter"] == (
+        "primary_topic.id:T10020|T20001,"
+        "from_publication_date:2020-01-01,"
+        "to_publication_date:2021-12-31,language:en|fr")
+    assert notes == [] and fbq == args[0]
+    kind, args, endpoint, params, notes, fbq = \
+        lit_fetch._search_query_spec("crossref", proto, None)
+    assert params["query.bibliographic"] == (
+        "quantum key distribution qkd trials")
+    assert params["filter"] == (
+        "from-pub-date:2020-01-01,until-pub-date:2021-12-31")
+    assert notes == ["relevance-ranked bag-of-words; count includes "
+                     "any-term matches", "language filter not applied",
+                     "scheme boundary not applied"]
+    assert fbq == "quantum key distribution qkd trials"
+    kind, args, endpoint, params, notes, fbq = \
+        lit_fetch._search_query_spec("europepmc", proto, None)
+    assert params["query"] == (
+        '("quantum key distribution" OR "qkd trials") '
+        "AND PUB_YEAR:[2020 TO 2021]")
+    assert notes == ["language filter not applied",
+                     "scheme boundary not applied"]
+    kind, args, endpoint, params, notes, fbq = \
+        lit_fetch._search_query_spec("arxiv", proto, None)
+    assert params["search_query"] == (
+        '(all:"quantum key distribution" OR all:"qkd trials") '
+        "AND submittedDate:[202001010000 TO 202112312359]")
+    assert notes == ["submittedDate submission date, not publication "
+                     "year", "language filter not applied",
+                     "scheme boundary not applied"]
+    kind, args, endpoint, params, notes, fbq = \
+        lit_fetch._search_query_spec("semantic_scholar", proto, None)
+    assert params["query"] == "quantum key distribution qkd trials"
+    assert params["year"] == "2020-2021"
+    assert params["fields"] == lit_fetch.S2_FIELDS
+    assert notes == ["relevance-ranked; total approximate",
+                     "language filter not applied",
+                     "scheme boundary not applied"]
+    for sid in lit_fetch.PROTOCOL_SOURCE_IDS:
+        _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+            sid, proto, "KEY")
+        for banned in ("api_key", "per-page", "rows", "pageSize",
+                       "max_results", "limit", "cursor", "cursorMark",
+                       "start", "offset"):
+            assert banned not in p, (sid, banned, p)
+    # one-bound and no-bound forms
+    one = _f2_protocol(["openalex"], include=("p1",), year_from=2020,
+                       year_to=None, languages=(),
+                       boundary=("T10020",))
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "openalex", one, None)
+    assert p["filter"] == ("primary_topic.id:T10020,"
+                           "from_publication_date:2020-01-01")
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "europepmc", one, None)
+    assert p["query"] == '("p1") AND PUB_YEAR:[2020 TO *]'
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "semantic_scholar", one, None)
+    assert p["year"] == "2020-"
+    none_proto = _f2_protocol(["openalex"], include=("p1",),
+                              year_from=None, year_to=None,
+                              languages=(), boundary=())
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "europepmc", none_proto, None)
+    assert p["query"] == '("p1")'
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "arxiv", none_proto, None)
+    assert p["search_query"] == '(all:"p1")'
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "semantic_scholar", none_proto, None)
+    assert "year" not in p
+    _k, _a, _e, p, _n, _f = lit_fetch._search_query_spec(
+        "crossref", none_proto, None)
+    assert "filter" not in p
+    # URL-level checks: embedded quotes stripped, language absent on the
+    # Crossref select list, count-form params per source.
+    url = lit_fetch.crossref_search_url(
+        ['quantum "key" distribution'], 2020, 2021, 200, "*")
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert qs["query.bibliographic"] == ["quantum key distribution"]
+    assert "language" not in qs["select"][0].split(",")
+    assert qs["select"][0] == (
+        "DOI,title,author,published,license,URL,abstract,link,type")
+    url = lit_fetch.openalex_search_url(
+        '"p1" OR "p2"', ["primary_topic.id:T10020"], "KEY", 200, "*")
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert qs["search"] == ['"p1" OR "p2"']
+    assert qs["filter"] == ["primary_topic.id:T10020"]
+    assert qs["per-page"] == ["200"] and qs["cursor"] == ["*"]
+    url = lit_fetch.semantic_scholar_search_url(
+        ['a "b" c'], 2020, None, 0, 100)
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert qs["query"] == ["a b c"] and qs["year"] == ["2020-"]
+
+
+def test_f2_arxiv_url_and_notes():
+    assert lit_fetch._arxiv_query(["p1", 'p "2"'], 2020, 2021) == (
+        '(all:"p1" OR all:"p 2") '
+        "AND submittedDate:[202001010000 TO 202112312359]")
+    assert lit_fetch._arxiv_query(["p1"], None, 2021) == (
+        '(all:"p1") AND submittedDate:[199101010000 TO 202112312359]')
+    assert lit_fetch._arxiv_query(["p1"], 2020, None) == (
+        '(all:"p1") AND submittedDate:[202001010000 TO 999912312359]')
+    assert lit_fetch._arxiv_query(["p1"], None, None) == '(all:"p1")'
+    url = lit_fetch.arxiv_search_url(["p1"], 2020, 2021, 5, 200)
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert qs["search_query"] == [
+        '(all:"p1") AND submittedDate:[202001010000 TO 202112312359]']
+    assert qs["start"] == ["5"] and qs["max_results"] == ["200"]
+    assert lit_fetch.arxiv_notes([], []) == [
+        "submittedDate submission date, not publication year"]
+    assert lit_fetch.arxiv_notes(["en"], ["T1"]) == [
+        "submittedDate submission date, not publication year",
+        "language filter not applied", "scheme boundary not applied"]
+    assert lit_fetch._europepmc_query(["p1"], None, None) == '("p1")'
+
+
+def test_f2_search_dry_run():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            lit_fetch.PROTOCOL_SOURCE_IDS,
+            include=("quantum key distribution",),
+            year_from=2020, year_to=2021, languages=(),
+            boundary=("T10020",)))
+        before = _f2_tree_bytes(pathlib.Path(tmp))
+        state = {"urls": []}
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.main([
+                    "--search", "--dry-run", "--dir", str(lit)])
+        assert rc == 0, out.getvalue() + err.getvalue()
+        lines = out.getvalue().splitlines()
+        assert lines == [
+            'search openalex: count=11 limit=200 '
+            'query="quantum key distribution" '
+            'filter=primary_topic.id:T10020,'
+            'from_publication_date:2020-01-01,'
+            'to_publication_date:2021-12-31',
+            'search crossref: count=12 limit=200 '
+            'query="quantum key distribution" '
+            'note=relevance-ranked bag-of-words; count includes '
+            'any-term matches; scheme boundary not applied',
+            'search europepmc: count=13 limit=200 '
+            'query="("quantum key distribution") AND '
+            'PUB_YEAR:[2020 TO 2021]" '
+            'note=scheme boundary not applied',
+            'search arxiv: count=14 limit=200 '
+            'query="(all:"quantum key distribution") AND '
+            'submittedDate:[202001010000 TO 202112312359]" '
+            'note=submittedDate submission date, not publication year; '
+            'scheme boundary not applied',
+            'search semantic_scholar: count=15 limit=200 '
+            'query="quantum key distribution" '
+            'note=relevance-ranked; total approximate; '
+            'scheme boundary not applied',
+        ]
+        assert err.getvalue().count(
+            "warning: search without OPENALEX_API_KEY") == 1
+        assert err.getvalue().count(
+            "note: crossref without CROSSREF_MAILTO") == 1
+        assert not (lit / "search").exists()
+        assert _f2_tree_bytes(pathlib.Path(tmp)) == before
+        assert len(state["urls"]) == 5
+
+
+def test_f2_search_real_run_shapes():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OAKEY", CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            lit_fetch.PROTOCOL_SOURCE_IDS, languages=("en",)))
+        state = {"urls": []}
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.main([
+                    "--search", "--dir", str(lit),
+                    "--api-key", "OAKEY", "--limit", "5"])
+        assert rc == 0, out.getvalue() + err.getvalue()
+        lines = out.getvalue().splitlines()
+        for sid in lit_fetch.PROTOCOL_SOURCE_IDS:
+            assert ("wrote search/{0}.json: fetched=1 dropped=1"
+                    .format(sid)) in lines, lines
+        for sid in ("openalex", "crossref", "europepmc", "arxiv",
+                    "semantic_scholar"):
+            payload = json.loads((lit / "search" / "{0}.json".format(sid)
+                                  ).read_text(encoding="utf-8"))
+            assert set(payload) == {
+                "schema_version", "source", "run_at", "query", "notes",
+                "count", "limit", "fetched", "dropped", "records"}
+            assert payload["source"] == sid
+            assert payload["fetched"] == 1 and payload["dropped"] == 1
+            assert payload["limit"] == 5
+            assert set(payload["query"]) == {"endpoint", "params"}
+            record = payload["records"][0]
+            assert set(record) == set(lit_fetch.CANDIDATE_FIELDS)
+            assert set(record["ids"]) == set(
+                lit_fetch.CANDIDATE_ID_FIELDS)
+            assert tuple(record["found_by"]) == (
+                "source", "query", "rank") or set(record["found_by"]) == {
+                    "source", "query", "rank"}
+        log_entries = [json.loads(line) for line in (
+            lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        assert len(log_entries) == 5
+        for entry in log_entries:
+            assert set(entry) == {
+                "run_at", "source", "status", "endpoint", "params",
+                "count", "limit", "fetched", "notes", "reason"}
+            assert entry["status"] == "ok" and entry["reason"] is None
+            assert entry["fetched"] == 1
+
+
+def test_f2_search_protocol_failures_zero_calls():
+    calls = []
+
+    def raiser(url, headers=None):
+        calls.append(url)
+        raise AssertionError("http_get must not be called")
+
+    for label, setup in (
+            ("missing", lambda lit: None),
+            ("invalid", lambda lit: lit.mkdir(parents=True, exist_ok=True))):
+        with tempfile.TemporaryDirectory() as tmp, \
+                _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+                        SEMANTIC_SCHOLAR_API_KEY=None):
+            lit = pathlib.Path(tmp) / ".lit"
+            setup(lit)
+            if label == "invalid":
+                bad = _f2_protocol(["openalex"])
+                bad["sources"] = [{"id": "bogus"}]
+                (lit / "protocol.json").write_text(
+                    json.dumps(bad), encoding="utf-8")
+            del calls[:]
+            out, err = io.StringIO(), io.StringIO()
+            with fake_http(raiser):
+                with contextlib.redirect_stdout(out), \
+                        contextlib.redirect_stderr(err):
+                    rc = lit_fetch.main(["--search", "--dir", str(lit)])
+            assert rc == 1, (label, out.getvalue())
+            assert "FAIL protocol:" in out.getvalue(), label
+            assert calls == [], label
+            assert not (lit / "search").exists(), label
+            out2 = io.StringIO()
+            with contextlib.redirect_stdout(out2):
+                rc2 = lit_fetch.verb_candidates(lit, None)
+            assert rc2 == 1 and "FAIL protocol:" in out2.getvalue()
+            assert not (lit / "candidates.json").exists()
+
+
+def test_f2_search_s2_no_key():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY=None), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "semantic_scholar"), languages=()))
+        state = {"urls": []}
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.main(["--search", "--dir", str(lit)])
+        text = out.getvalue()
+        assert rc == 1
+        assert ("FAIL semantic_scholar: SEMANTIC_SCHOLAR_API_KEY "
+                "not set; source skipped") in text
+        assert not any("semanticscholar" in u for u in state["urls"])
+        assert (lit / "search" / "openalex.json").exists()
+        assert not (lit / "search" / "semantic_scholar.json").exists()
+        log_entries = [json.loads(line) for line in (
+            lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        fails = [e for e in log_entries
+                 if e["source"] == "semantic_scholar"]
+        assert len(fails) == 1 and fails[0]["status"] == "fail"
+        assert "SEMANTIC_SCHOLAR_API_KEY" in fails[0]["reason"]
+
+
+def test_f2_search_partial_failure_preserves_prior():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OAKEY", CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref", "europepmc"), languages=()))
+        state = {"urls": []}
+        handler = _f2_search_handler(state)
+        seen = {"crossref": 0}
+
+        def flaky(url, headers=None):
+            if "api.crossref.org" in url:
+                seen["crossref"] += 1
+                if seen["crossref"] >= 2:
+                    raise lit_fetch.BackoffExhausted(url)
+            return handler(url)
+
+        search_dir = lit / "search"
+        search_dir.mkdir(parents=True, exist_ok=True)
+        (search_dir / "crossref.json").write_text(
+            "PRIOR-BYTES\n", encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(flaky):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.verb_search(lit, "OAKEY", False, 5, None)
+        assert rc == 1
+        assert (search_dir / "crossref.json").read_text(
+            encoding="utf-8") == "PRIOR-BYTES\n"
+        assert (search_dir / "openalex.json").exists()
+        assert (search_dir / "europepmc.json").exists()
+        text = out.getvalue()
+        assert "FAIL crossref:" in text
+        assert "wrote search/crossref.json" not in text
+        entries = [json.loads(line) for line in (
+            search_dir / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        fails = [e for e in entries if e["source"] == "crossref"]
+        assert len(fails) == 1 and fails[0]["status"] == "fail"
+        assert fails[0]["count"] == 12 and fails[0]["fetched"] == 0
+        assert "PRIOR-BYTES" not in json.dumps(fails)
+
+
+def test_f2_search_budget_exhausted_partial():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OAKEY", CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "europepmc"), languages=()))
+        state = {"urls": []}
+        base = _f2_search_handler(state)
+        hits = {"n": 0}
+
+        def budgeted(url, headers=None):
+            if "api.openalex.org" in url:
+                hits["n"] += 1
+                if hits["n"] >= 2:
+                    return 200, {"x-ratelimit-remaining": "0"}, "{}"
+            return base(url)
+
+        search_dir = lit / "search"
+        search_dir.mkdir(parents=True, exist_ok=True)
+        prior = "PRIOR-OPENALEX\n"
+        (search_dir / "openalex.json").write_text(prior, encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(budgeted):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.verb_search(lit, "OAKEY", False, 5, None)
+        assert rc == 1
+        assert (search_dir / "openalex.json").read_text(
+            encoding="utf-8") == prior
+        assert "FAIL openalex:" in out.getvalue()
+        assert (search_dir / "europepmc.json").exists()
+        entries = [json.loads(line) for line in (
+            search_dir / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+        fails = [e for e in entries if e["source"] == "openalex"]
+        assert len(fails) == 1 and fails[0]["status"] == "fail"
+        assert fails[0]["count"] == 11
+
+
+def test_f2_search_count_none_and_log_failure():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OAKEY", CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+
+        def bad_envelope(url, headers=None):
+            assert "api.crossref.org" in url
+            return 200, {}, json.dumps(["not", "a", "dict"])
+
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(bad_envelope):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.verb_search(lit, "OAKEY", False, 5,
+                                           ["crossref"])
+        assert rc == 1
+        assert "FAIL crossref: count missing in crossref envelope" \
+            in out.getvalue()
+        assert "count=None" not in out.getvalue()
+        assert not (lit / "search" / "crossref.json").exists()
+        entries = [json.loads(line) for line in (
+            lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        assert len(entries) == 1 and entries[0]["status"] == "fail"
+        assert entries[0]["source"] == "crossref"
+        assert "count missing" in entries[0]["reason"]
+        assert err.getvalue().count(
+            "note: crossref without CROSSREF_MAILTO") == 1
+        # log-append failure keeps the written file, notes on stderr.
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+        state = {"urls": []}
+        real_append = lit_fetch._search_log_append
+
+        def broken_append(lit_dir, entry):
+            raise OSError("disk full")
+
+        out2, err2 = io.StringIO(), io.StringIO()
+        lit_fetch._search_log_append = broken_append
+        try:
+            with fake_http(_f2_search_handler(state)):
+                with contextlib.redirect_stdout(out2), \
+                        contextlib.redirect_stderr(err2):
+                    rc2 = lit_fetch.verb_search(lit, "OAKEY", False, 5,
+                                                ["crossref"])
+        finally:
+            lit_fetch._search_log_append = real_append
+        assert rc2 == 0
+        assert (lit / "search" / "crossref.json").exists()
+        assert "FAIL crossref" not in out2.getvalue()
+        assert "search log append failed" in err2.getvalue()
+        assert "crossref" in err2.getvalue()
+        assert "OAKEY" not in out2.getvalue() + err2.getvalue()
+
+
+def test_f2_search_source_and_limit_exits():
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY="OAKEY", CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY="S2KEY"), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+        # --source filtering: only the named source runs.
+        state = {"urls": []}
+        out, err = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = lit_fetch.main([
+                    "--search", "--dir", str(lit),
+                    "--api-key", "OAKEY", "--source", "crossref"])
+        assert rc == 0, out.getvalue() + err.getvalue()
+        assert (lit / "search" / "crossref.json").exists()
+        assert not (lit / "search" / "openalex.json").exists()
+        assert "search crossref:" in out.getvalue()
+        assert "search openalex:" not in out.getvalue()
+        # undeclared --source: FAIL line, skip, others still run, exit 1.
+        state2 = {"urls": []}
+        out2, err2 = io.StringIO(), io.StringIO()
+        with fake_http(_f2_search_handler(state2)):
+            with contextlib.redirect_stdout(out2), \
+                    contextlib.redirect_stderr(err2):
+                rc2 = lit_fetch.main([
+                    "--search", "--dir", str(lit),
+                    "--api-key", "OAKEY", "--source", "arxiv",
+                    "--source", "openalex"])
+        assert rc2 == 1
+        assert "FAIL arxiv: not declared in protocol.json" \
+            in out2.getvalue()
+        assert (lit / "search" / "openalex.json").exists()
+        # shape exits (exit 2): unknown id, limit bounds, --source w/o verb.
+        for argv in (
+                ["--search", "--dir", str(lit), "--source", "bogus"],
+                ["--search", "--dir", str(lit), "--limit", "0"],
+                ["--search", "--dir", str(lit), "--limit", "1001"],
+                ["--source", "crossref", "--dir", str(lit)],
+                ["--dry-run", "--dir", str(lit)],
+                ["--search", "--dir", str(lit), "--out", "x.json"]):
+            err3 = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(err3):
+                    lit_fetch.main(argv)
+                raise AssertionError("expected exit 2 for " + str(argv))
+            except SystemExit as exc:
+                assert exc.code == 2, (argv, exc.code)
+            assert "error:" in err3.getvalue(), argv
+
+
+def test_f2_candidates_dedupe_matrix():
+    # DOI collision across Crossref and Europe PMC merges.
+    cr = _f2_candidate("crossref", "10.1038/nature12373",
+                       doi="10.1038/nature12373", title="A sample study",
+                       year=2021)
+    ep = _f2_candidate("europepmc", "MED:1", doi="10.1038/nature12373",
+                       pmid="1", title="A sample study", year=2021)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"crossref": [cr], "europepmc": [ep]})
+    assert len(cands) == 1 and conflicts == 0
+    assert cands[0]["key"] == "doi:10.1038/nature12373"
+    assert cands[0]["ids"]["pmid"] == "1"
+    assert len(cands[0]["members"]) == 2
+    # W-id merge (OpenAlex priority first).
+    oa = _f2_candidate("openalex", "W2741809807", wid="W2741809807",
+                       title="A sample study", year=2021)
+    s2w = _f2_candidate("semantic_scholar", "p1", wid="W2741809807",
+                        title="Another title here", year=2020)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"openalex": [oa], "semantic_scholar": [s2w]})
+    assert len(cands) == 1 and conflicts == 0
+    assert cands[0]["promote"] == "wid"
+    assert cands[0]["ref"] == "W2741809807"
+    # title + year merge across arXiv and Semantic Scholar.
+    ax = _f2_candidate("arxiv", "2401.00001", arxiv="2401.00001",
+                       title="Quantum Key Distribution Trial", year=2024,
+                       authors=["Jane Doe"])
+    s2t = _f2_candidate("semantic_scholar", "p9", s2="p9",
+                        title="quantum key distribution trial",
+                        year=2024)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"arxiv": [ax], "semantic_scholar": [s2t]})
+    assert len(cands) == 1 and conflicts == 0
+    assert cands[0]["key"].startswith("title:")
+    assert cands[0]["promote"] == "title"
+    # title match with two different DOIs stays split + conflict.
+    d1 = _f2_candidate("crossref", "10.1/a", doi="10.1/a",
+                       title="Shared Title Words Here", year=2021)
+    d2 = _f2_candidate("europepmc", "MED:2", doi="10.1/b",
+                       title="Shared Title Words Here", year=2021)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"crossref": [d1], "europepmc": [d2]})
+    assert len(cands) == 2 and conflicts == 1
+    # short title (fewer than three words) never merges.
+    s1 = _f2_candidate("arxiv", "a1", arxiv="a1", title="Short Title",
+                       year=2024)
+    s2s = _f2_candidate("semantic_scholar", "p2", s2="p2",
+                        title="short title", year=2024)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"arxiv": [s1], "semantic_scholar": [s2s]})
+    assert len(cands) == 2 and conflicts == 0
+    # ids_conflict when members disagree on an id field (first kept).
+    c1 = _f2_candidate("arxiv", "2401.00001", arxiv="2401.00001",
+                       doi="10.1/shared", title="Title One Words",
+                       year=2024)
+    c2 = _f2_candidate("semantic_scholar", "p3", arxiv="2401.00002",
+                       doi="10.1/shared", s2="p3", title="Title One Words",
+                       year=2024)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"arxiv": [c1], "semantic_scholar": [c2]})
+    assert len(cands) == 1 and conflicts == 0
+    assert cands[0]["ids_conflict"] is True
+    assert cands[0]["ids"]["arxiv"] == "2401.00001"
+    # year mismatch: no title merge.
+    y1 = _f2_candidate("arxiv", "a9", arxiv="a9",
+                       title="Same Title Words", year=2023)
+    y2 = _f2_candidate("semantic_scholar", "p8", s2="p8",
+                       title="Same Title Words", year=2024)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"arxiv": [y1], "semantic_scholar": [y2]})
+    assert len(cands) == 2 and conflicts == 0
+    # string year yields no title key; int year does.
+    r1 = _f2_raw_candidate("arxiv", "a1", "String Year Title", "2024")
+    r2 = _f2_candidate("semantic_scholar", "p1", s2="p1",
+                       title="String Year Title", year=2024)
+    cands, conflicts = lit_fetch.merge_candidates(
+        {"arxiv": [r1], "semantic_scholar": [r2]})
+    assert len(cands) == 2 and conflicts == 0
+    # oa union + licence exact-dedupe (Task 6 smoke shape).
+    lic = {"licence": "CC-BY", "applies_to": None, "delay_days": None}
+    m1 = _f2_candidate("crossref", "10.1/z", doi="10.1/z",
+                       title="Union Title Words", year=2021, is_oa=False,
+                       licences=[lic])
+    m2 = _f2_candidate("europepmc", "MED:9", doi="10.1/z",
+                       title="Union Title Words", year=2021, is_oa=True,
+                       oa_url="https://example.org/z.pdf",
+                       licences=[lic])
+    cands, _conf = lit_fetch.merge_candidates(
+        {"crossref": [m1], "europepmc": [m2]})
+    assert len(cands) == 1
+    assert cands[0]["oa"] == {"is_oa": True,
+                              "oa_url": "https://example.org/z.pdf"}
+    assert cands[0]["licences"] == [lic]
+
+
+def test_f2_candidates_remap_followers():
+    # P1: bridge record joins the DOI group; its title key remaps there,
+    # so a later title-only follower lands in the DOI group (conflicts=1).
+    g1 = _f2_candidate("crossref", "10.1/one", doi="10.1/one",
+                       title="First group title words", year=2021)
+    g2 = _f2_candidate("europepmc", "MED:2", doi="10.1/two",
+                       title="Second group title words", year=2021)
+    bridge = _f2_candidate("arxiv", "2401.00009", doi="10.1/one",
+                           title="Second group title words", year=2021)
+    follower = _f2_candidate("semantic_scholar", "pf", s2="pf",
+                             title="Second group title words", year=2021)
+    cands, conflicts = lit_fetch.merge_candidates({
+        "crossref": [g1], "europepmc": [g2], "arxiv": [bridge],
+        "semantic_scholar": [follower]})
+    assert conflicts == 1
+    assert len(cands) == 2
+    doi_group = [c for c in cands if c["key"] == "doi:10.1/one"][0]
+    assert [m["native_id"] for m in doi_group["members"]] == [
+        "10.1/one", "2401.00009", "pf"]
+    other = [c for c in cands if c["key"] == "doi:10.1/two"][0]
+    assert [m["native_id"] for m in other["members"]] == ["MED:2"]
+    # P2: DOI-blocked record starts its own group and remaps its title
+    # key there; a later title-only follower lands in the new group.
+    b1 = _f2_candidate("crossref", "10.1/orig", doi="10.1/orig",
+                       title="Blocked Title Words Here", year=2021)
+    blocked = _f2_candidate("europepmc", "MED:2", doi="10.1/other",
+                            title="Blocked Title Words Here", year=2021)
+    follower2 = _f2_candidate("semantic_scholar", "pf2", s2="pf2",
+                              title="Blocked Title Words Here", year=2021)
+    cands, conflicts = lit_fetch.merge_candidates({
+        "crossref": [b1], "europepmc": [blocked],
+        "semantic_scholar": [follower2]})
+    assert conflicts == 1
+    assert len(cands) == 2
+    new_group = [c for c in cands if c["key"] == "doi:10.1/other"][0]
+    assert [m["native_id"] for m in new_group["members"]] == [
+        "MED:2", "pf2"]
+    orig_group = [c for c in cands if c["key"] == "doi:10.1/orig"][0]
+    assert [m["native_id"] for m in orig_group["members"]] == [
+        "10.1/orig"]
+
+
+def test_f2_candidates_already_captured():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(("openalex",), languages=()))
+        papers = lit / "papers"
+        papers.mkdir(parents=True, exist_ok=True)
+        (papers / "W1000000001.json").write_text(json.dumps({
+            "id": "W1000000001", "doi": "10.1/captured-doi",
+            "display_name": "Captured Title Words"}), encoding="utf-8")
+        by_doi = _f2_candidate("crossref", "10.1/captured-doi",
+                               doi="10.1/captured-doi",
+                               title="Different Title Words", year=2021)
+        by_wid = _f2_candidate("openalex", "W1000000001",
+                               wid="W1000000001",
+                               title="Another Different Title", year=2021)
+        by_title = _f2_candidate("arxiv", "2401.00001",
+                                 arxiv="2401.00001",
+                                 title="captured title words", year=2024)
+        kept = _f2_candidate("semantic_scholar", "keep1", s2="keep1",
+                             title="Uncaptured Work Title", year=2024)
+        _f2_write_search(lit, "openalex", [by_doi, by_wid, by_title, kept])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lit_fetch.verb_candidates(lit, None)
+        assert rc == 0, out.getvalue()
+        pool = json.loads((lit / "candidates.json").read_text(
+            encoding="utf-8"))
+        assert pool["counts"]["already_captured"] == 3
+        assert pool["counts"]["candidates"] == 1
+        assert pool["candidates"][0]["key"] == "arxiv:keep1" or \
+            pool["candidates"][0]["members"] == [
+                {"source": "semantic_scholar", "native_id": "keep1"}]
+        assert "candidates already_captured: 3" in out.getvalue()
+        assert "candidates candidates: 1" in out.getvalue()
+
+
+def test_f2_candidates_missing_source_and_out():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+        rec = _f2_candidate("openalex", "W1", wid="W1",
+                            title="Only Title Words", year=2021)
+        _f2_write_search(lit, "openalex", [rec])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lit_fetch.verb_candidates(lit, None)
+        text = out.getvalue()
+        assert rc == 1
+        assert ("FAIL crossref: no search results; run --search "
+                "--source crossref") in text
+        assert "missing_sources" not in text
+        pool = json.loads((lit / "candidates.json").read_text(
+            encoding="utf-8"))
+        assert pool["counts"]["missing_sources"] == ["crossref"]
+        assert pool["counts"]["candidates"] == 1
+        assert "candidates openalex: fetched=1" in text
+        assert "candidates crossref: fetched=0" in text
+        assert text.startswith(
+            "FAIL crossref: no search results")
+        assert text.rstrip().endswith(
+            "wrote " + str(lit / "candidates.json"))
+        # --out escaping --dir exits 2 before any pool write.
+        pool_before = (lit / "candidates.json").read_bytes()
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(err):
+                lit_fetch.main(["--candidates", "--dir", str(lit),
+                                "--out", "../escape.json"])
+            raise AssertionError("expected exit 2 for --out escape")
+        except SystemExit as exc:
+            assert exc.code == 2
+        assert "error:" in err.getvalue()
+        assert (lit / "candidates.json").read_bytes() == pool_before
+        assert not (pathlib.Path(tmp) / "escape.json").exists()
+        # --out inside --dir writes the pool there.
+        out2 = io.StringIO()
+        with contextlib.redirect_stdout(out2):
+            rc2 = lit_fetch.main(["--candidates", "--dir", str(lit),
+                                  "--out", "pool/custom.json"])
+        assert rc2 == 1  # crossref still missing
+        assert (lit / "pool" / "custom.json").exists()
+        custom = json.loads((lit / "pool" / "custom.json").read_text(
+            encoding="utf-8"))
+        assert custom["counts"]["missing_sources"] == ["crossref"]
+        # shape guards on --candidates.
+        for argv in (
+                ["--candidates", "--dir", str(lit), "--dry-run"],
+                ["--candidates", "--dir", str(lit),
+                 "--source", "crossref"],
+                ["--status", "--dir", str(lit),
+                 "--out", "custom.json"]):
+            err3 = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(err3):
+                    lit_fetch.main(argv)
+                raise AssertionError("expected exit 2 for " + str(argv))
+            except SystemExit as exc:
+                assert exc.code == 2, (argv, exc.code)
+
+
+def test_f2_candidates_promote_refs():
+    wid_c = _f2_candidate("openalex", "W2741809807", wid="W2741809807",
+                          title="Wid Title Words", year=2021)
+    doi_c = _f2_candidate("crossref", "10.1/x", doi="10.1/x",
+                          title="Doi Title Words", year=2021)
+    title_c = _f2_candidate("arxiv", "2401.00001", arxiv="2401.00001",
+                            title="Title Only Work", year=2024)
+    none_c = _f2_candidate("semantic_scholar", "p1", s2="p1")
+    cands, conflicts = lit_fetch.merge_candidates({
+        "openalex": [wid_c], "crossref": [doi_c], "arxiv": [title_c],
+        "semantic_scholar": [none_c]})
+    assert conflicts == 0 and len(cands) == 4
+    by_promote = {c["promote"]: c for c in cands}
+    assert by_promote["wid"]["ref"] == "W2741809807"
+    assert lit_fetch.parse_ref(by_promote["wid"]["ref"]) == (
+        "wid", "W2741809807")
+    assert by_promote["doi"]["ref"] == "doi:10.1/x"
+    assert lit_fetch.parse_ref(by_promote["doi"]["ref"]) == (
+        "doi", "10.1/x")
+    assert by_promote["title"]["ref"] == "title:Title Only Work"
+    assert lit_fetch.parse_ref(by_promote["title"]["ref"]) == (
+        "title", "Title Only Work")
+    assert by_promote["none"]["ref"] is None
+    assert lit_fetch.parse_ref(by_promote["none"]["ref"]) is None
+    # merged candidate: openalex id promotes wid even with a DOI present.
+    oa2 = _f2_candidate("openalex", "W2", wid="W2", doi="10.1/y",
+                        title="Merged Title Words", year=2021)
+    cr2 = _f2_candidate("crossref", "10.1/y", doi="10.1/y",
+                        title="Merged Title Words", year=2021)
+    cands2, _conf2 = lit_fetch.merge_candidates(
+        {"openalex": [oa2], "crossref": [cr2]})
+    assert len(cands2) == 1
+    assert cands2[0]["promote"] == "wid"
+    assert cands2[0]["ref"] == "W2"
+    assert lit_fetch.parse_ref(cands2[0]["ref"]) == ("wid", "W2")
+
+
+def test_f2_candidates_pool_lines():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "crossref"), languages=()))
+        wa = _f2_candidate(
+            "openalex", "W2741809807", wid="W2741809807",
+            doi="10.1038/nature12373", title="A sample study", year=2021,
+            licences=[{"licence":
+                       "https://creativecommons.org/licenses/by/4.0/",
+                       "applies_to": None, "delay_days": None}])
+        cr = _f2_candidate(
+            "crossref", "10.1038/nature12373", doi="10.1038/nature12373",
+            title="A sample study", year=2021, is_oa=True)
+        un = _f2_candidate("arxiv", "2401.00001", arxiv="2401.00001",
+                           title="Preprint Only Work", year=2024)
+        _f2_write_search(lit, "openalex", [wa])
+        _f2_write_search(lit, "crossref", [cr, un])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lit_fetch.main(["--candidates", "--dir", str(lit)])
+        assert rc == 0, out.getvalue()
+        lines = out.getvalue().splitlines()
+        assert lines[0] == "candidates openalex: fetched=1"
+        assert lines[1] == "candidates crossref: fetched=2"
+        assert "candidates merged: 1" in lines
+        assert "candidates conflicts: 0" in lines
+        assert "candidates already_captured: 0" in lines
+        assert "candidates candidates: 2" in lines
+        assert "candidates unmatched: 1" in lines
+        assert ("candidates by_promote: wid=1 doi=0 title=1 none=0"
+                in lines)
+        assert ("candidates licence_signals: cc_licence=1 "
+                "oa_no_licence=0 none=1" in lines)
+        assert lines[-1] == "wrote " + str(lit / "candidates.json")
+        pool = json.loads((lit / "candidates.json").read_text(
+            encoding="utf-8"))
+        assert set(pool) == {"schema_version", "built_at",
+                             "protocol_sources", "counts", "candidates"}
+        assert pool["counts"]["records_in"] == 3
+        assert pool["counts"]["duplicates_merged"] == 1
+        assert pool["counts"]["per_source"] == {
+            "openalex": {"fetched": 1, "search_count": 50},
+            "crossref": {"fetched": 2, "search_count": 50}}
+
+
+def test_f2_arxiv_doctype_refused():
+    evil = ('<?xml version="1.0"?>'
+            '<!DOCTYPE feed [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+            "<feed><entry><id>x</id></entry></feed>")
+    for body in (evil, "<!ENTITY xxe 'y'>",
+                 "<feed><!DOCTYPE foo></feed>"):
+        try:
+            lit_fetch._parse_arxiv_feed(body)
+            raise AssertionError("expected refusal for " + body[:20])
+        except ValueError as exc:
+            assert "DOCTYPE/ENTITY" in str(exc)
+    with _f2_no_sleep():
+        def handler(url, headers=None):
+            return 200, {}, evil
+        with fake_http(handler):
+            try:
+                lit_fetch.arxiv_count(["q"], None, None)
+                raise AssertionError("expected refusal via arxiv_count")
+            except ValueError:
+                pass
+            try:
+                lit_fetch.arxiv_search(["q"], None, None, 5)
+                raise AssertionError("expected refusal via arxiv_search")
+            except ValueError:
+                pass
+    # verb level: FAIL line, no search file, fail log line, exit 1.
+    with tempfile.TemporaryDirectory() as tmp, \
+            _f2_env(OPENALEX_API_KEY=None, CROSSREF_MAILTO=None,
+                    SEMANTIC_SCHOLAR_API_KEY=None), _f2_no_sleep():
+        lit = pathlib.Path(tmp) / ".lit"
+        _f2_write_protocol(lit, _f2_protocol(
+            ("openalex", "arxiv"), languages=()))
+        out = io.StringIO()
+        with fake_http(lambda url, headers=None: (200, {}, evil)):
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                rc = lit_fetch.verb_search(lit, None, False, 5, ["arxiv"])
+        assert rc == 1
+        assert "FAIL arxiv:" in out.getvalue()
+        assert "DOCTYPE/ENTITY" in out.getvalue()
+        assert not (lit / "search" / "arxiv.json").exists()
+        entries = [json.loads(line) for line in (
+            lit / "search" / "log.jsonl").read_text(
+            encoding="utf-8").splitlines()]
+        assert len(entries) == 1 and entries[0]["status"] == "fail"
+
+
+def test_f2_harvest_limit_defaults():
+    assert lit_fetch.HARVEST_DEFAULT_LIMIT == 300
+    parser = lit_fetch.build_parser()
+    assert parser.parse_args(["--harvest", "anchors.json"]).limit is None
+    assert parser.parse_args(
+        ["--harvest", "anchors.json", "--limit", "0"]).limit == 0
+    assert parser.parse_args(["--search"]).limit is None
+    assert lit_fetch.SEARCH_DEFAULT_LIMIT == 200
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit.mkdir(parents=True)
+        anchors = pathlib.Path(tmp) / "anchors.json"
+        anchors.write_text(json.dumps(["W2741809807"]), encoding="utf-8")
+        layer1 = {"W2741809807": {"id": "W2741809807",
+                                  "referenced_works": []}}
+        calls = {"promote": 0, "http": 0}
+        real_layer1 = lit_fetch._harvest_layer1
+        real_scalars = lit_fetch._harvest_scalars
+        real_layer2 = lit_fetch._harvest_layer2
+        real_promote = lit_fetch.promote_payload
+        real_http = lit_fetch.http_get
+        real_ensure = lit_fetch.ensure_corpus
+
+        def fake_layer1(found, api_key):
+            return dict(layer1), []
+
+        def fake_scalars(wids, api_key):
+            return {}
+
+        def fake_layer2(anchors_in, api_key, cap):
+            return {}
+
+        def fake_promote(payload, lit_dir, run, seed=True, source="x"):
+            calls["promote"] += 1
+
+        def counting_http(url, timeout=lit_fetch.TIMEOUT, headers=None):
+            calls["http"] += 1
+            return 200, {}, "{}"
+
+        lit_fetch._harvest_layer1 = fake_layer1
+        lit_fetch._harvest_scalars = fake_scalars
+        lit_fetch._harvest_layer2 = fake_layer2
+        lit_fetch.promote_payload = fake_promote
+        lit_fetch.http_get = counting_http
+        lit_fetch.ensure_corpus = lambda lit_dir: None
+        try:
+            run = lit_fetch.Run()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                rc = lit_fetch.verb_harvest(
+                    str(anchors), lit, "KEY", run, limit=0)
+            assert rc == 0, out.getvalue()
+            assert calls == {"promote": 0, "http": 0}
+        finally:
+            lit_fetch._harvest_layer1 = real_layer1
+            lit_fetch._harvest_scalars = real_scalars
+            lit_fetch._harvest_layer2 = real_layer2
+            lit_fetch.promote_payload = real_promote
+            lit_fetch.http_get = real_http
+            lit_fetch.ensure_corpus = real_ensure
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -4002,6 +5608,32 @@ CHECKS = [
     test_protocol_symlinked_refused,
     test_protocol_final_review_cases,
     test_protocol_method_enum_families,
+    test_f2_normalize_openalex_candidate,
+    test_f2_normalize_crossref_candidate,
+    test_f2_normalize_europepmc_candidate,
+    test_f2_normalize_arxiv_candidate,
+    test_f2_normalize_semanticscholar_candidate,
+    test_f2_adapter_fetch_counts_and_guards,
+    test_f2_http_get_final_url_same_host,
+    test_f2_secrets_never_in_outputs,
+    test_f2_query_translation,
+    test_f2_arxiv_url_and_notes,
+    test_f2_search_dry_run,
+    test_f2_search_real_run_shapes,
+    test_f2_search_protocol_failures_zero_calls,
+    test_f2_search_s2_no_key,
+    test_f2_search_partial_failure_preserves_prior,
+    test_f2_search_budget_exhausted_partial,
+    test_f2_search_count_none_and_log_failure,
+    test_f2_search_source_and_limit_exits,
+    test_f2_candidates_dedupe_matrix,
+    test_f2_candidates_remap_followers,
+    test_f2_candidates_already_captured,
+    test_f2_candidates_missing_source_and_out,
+    test_f2_candidates_promote_refs,
+    test_f2_candidates_pool_lines,
+    test_f2_arxiv_doctype_refused,
+    test_f2_harvest_limit_defaults,
 ]
 
 
