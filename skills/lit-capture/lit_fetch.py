@@ -627,6 +627,469 @@ def validate_brief(brief):
     return problems
 
 
+# ---------------------------------------------------------------------------
+# pure corpus logic: review protocol (.lit/protocol.json)
+# ---------------------------------------------------------------------------
+
+PROTOCOL_SCHEMA_VERSION = 1
+PROTOCOL_FIELDS = ("schema_version", "created", "purpose", "purpose_kind",
+                   "method", "reporting_standard", "truncations",
+                   "refresh_days", "upstream", "sources", "scheme",
+                   "eligibility", "seeds", "doe_cell_id")
+PROTOCOL_PURPOSE_KINDS = ("answer_question", "map_evidence", "answer_fast",
+                          "synthesise_reviews", "explain_mechanism",
+                          "keep_current", "measure_field", "other")
+PROTOCOL_REPORTING_STANDARDS = ("PRISMA_2020", "PRISMA_ScR", "ROSES",
+                                "RAMESES", "COCHRANE_RAPID", "NONE")
+# Grant and Booth (2009) typology of 14 review types (spec: Method slugs).
+PROTOCOL_TYPOLOGY_METHODS = ("critical_review", "literature_review",
+                             "mapping_review", "meta_analysis",
+                             "mixed_studies_review", "overview",
+                             "qualitative_systematic_review", "rapid_review",
+                             "scoping_review", "state_of_the_art_review",
+                             "systematic_review",
+                             "systematic_search_and_review",
+                             "systematized_review", "umbrella_review")
+# Extensions outside the typology (spec): realist_synthesis (RAMESES),
+# living_systematic_review (systematic plus refresh cadence),
+# bibliometric_analysis (DOE method level).
+PROTOCOL_EXTENSION_METHODS = ("realist_synthesis",
+                              "living_systematic_review",
+                              "bibliometric_analysis")
+PROTOCOL_METHODS = PROTOCOL_TYPOLOGY_METHODS + PROTOCOL_EXTENSION_METHODS
+PROTOCOL_ELIGIBILITY_LOGICS = ("focused_question", "evidence_map",
+                               "programme_theory", "descriptive")
+PROTOCOL_ELIGIBILITY_FIELDS = ("logic", "include", "exclude", "year_from",
+                               "year_to", "languages")
+PROTOCOL_SOURCE_IDS = ("openalex", "crossref", "europepmc", "arxiv",
+                       "semantic_scholar")
+PROTOCOL_SCHEME_IDS = ("openalex_topics", "user_taxonomy")
+PROTOCOL_METHODS_BY_FAMILY = {
+    "systematic": ("systematic_review", "meta_analysis",
+                   "qualitative_systematic_review", "mixed_studies_review",
+                   "systematic_search_and_review", "living_systematic_review",
+                   "umbrella_review"),
+    "rapid": ("rapid_review",),
+    "map": ("scoping_review", "mapping_review"),
+    "theory": ("realist_synthesis",),
+    "descriptive": ("critical_review", "literature_review", "overview",
+                    "state_of_the_art_review", "systematized_review",
+                    "bibliometric_analysis"),
+}
+PROTOCOL_METHOD_FAMILY = {m: f for f, ms in PROTOCOL_METHODS_BY_FAMILY.items()
+                          for m in ms}
+PROTOCOL_FAMILY_LOGIC = {"systematic": "focused_question",
+                         "rapid": "focused_question",
+                         "map": "evidence_map",
+                         "theory": "programme_theory",
+                         "descriptive": "descriptive"}
+# Allowed reporting standards per family, default first. NONE is
+# descriptive-only: refused for systematic, rapid, map, and theory methods.
+PROTOCOL_FAMILY_STANDARDS = {
+    "systematic": ("PRISMA_2020", "ROSES"),
+    "rapid": ("COCHRANE_RAPID", "PRISMA_2020"),
+    "map": ("PRISMA_ScR", "ROSES"),
+    "theory": ("RAMESES",),
+    "descriptive": ("NONE",),
+}
+# purpose_kind -> (method, reporting_standard) defaults, systematic-first.
+# "other" has no default: the payload must name method (spec step 149).
+PROTOCOL_PURPOSE_METHOD_DEFAULTS = {
+    "answer_question": ("systematic_review", "PRISMA_2020"),
+    "map_evidence": ("scoping_review", "PRISMA_ScR"),
+    "answer_fast": ("rapid_review", "COCHRANE_RAPID"),
+    "synthesise_reviews": ("umbrella_review", "PRISMA_2020"),
+    "explain_mechanism": ("realist_synthesis", "RAMESES"),
+    "keep_current": ("living_systematic_review", "PRISMA_2020"),
+    "measure_field": ("bibliometric_analysis", "NONE"),
+    "other": None,
+}
+# Allowed (method, upstream.method) ladder pairs. A method absent here takes
+# no upstream at all; any other upstream pair fails validation.
+PROTOCOL_UPSTREAM_LADDER = {
+    "systematic_review": ("scoping_review", "mapping_review"),
+    "meta_analysis": ("systematic_review",),
+    "umbrella_review": ("systematic_review", "meta_analysis",
+                        "qualitative_systematic_review"),
+    "living_systematic_review": ("systematic_review",),
+    "rapid_review": ("systematic_review",),
+}
+PROTOCOL_SOURCE_BIAS_NOTES = {
+    "openalex": ("Broad multidisciplinary index; topic and OA fields "
+                 "machine-readable; legacy concepts field deprecated."),
+    "crossref": ("Metadata only for many records, no abstract guarantee; "
+                 "per-work `license[]` feeds rights bands."),
+    "europepmc": ("Biomedical skew; full-text links present, licence field "
+                  "absent on sampled records."),
+    "arxiv": ("Preprints only; physics and CS skew; no peer-review signal."),
+    "semantic_scholar": ("Keyed use only; keyless shared pool returned "
+                         "HTTP 429."),
+}
+PROTOCOL_CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+PROTOCOL_TOPIC_RE = re.compile(r"^T\d+$")
+PROTOCOL_LANGUAGE_RE = re.compile(r"^[a-z]{2}$")
+PROTOCOL_DOE_CELL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+assert len(PROTOCOL_METHODS) == 17 and len(set(PROTOCOL_METHODS)) == 17
+assert sorted(PROTOCOL_METHOD_FAMILY) == sorted(PROTOCOL_METHODS)
+
+
+def _protocol_int(value):
+    """True-level ints only; bool is an int subclass and must not pass."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _protocol_str_list_problems(value, path, non_empty):
+    """Problems for a JSON string-array field: elements must be non-empty
+    strings; an empty array fails only when non_empty."""
+    if not isinstance(value, list):
+        return [path + " must be an array"]
+    problems = []
+    for i, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            problems.append("{0}[{1}] must be a non-empty string"
+                            .format(path, i))
+    if non_empty and not value:
+        problems.append(path + " must be a non-empty array")
+    return problems
+
+
+def apply_protocol_defaults(payload):
+    """Fill absent keys only, per spec --init-protocol step 4. Mutates and
+    returns payload; a non-dict payload returns unchanged for the caller to
+    reject. Explicit values are never rewritten, only validated later.
+    `created` is stamped by the caller via now_iso(); any payload value is
+    replaced there, never here."""
+    if not isinstance(payload, dict):
+        return payload
+    payload.setdefault("schema_version", PROTOCOL_SCHEMA_VERSION)
+    if "purpose_kind" not in payload:
+        payload["purpose_kind"] = "answer_question"
+    defaults = PROTOCOL_PURPOSE_METHOD_DEFAULTS.get(payload.get("purpose_kind"))
+    if defaults is not None and "method" not in payload:
+        payload["method"] = defaults[0]
+    if "reporting_standard" not in payload:
+        standard = defaults[1] if defaults is not None else None
+        if standard is None and payload.get("method") in PROTOCOL_METHOD_FAMILY:
+            standard = PROTOCOL_FAMILY_STANDARDS[
+                PROTOCOL_METHOD_FAMILY[payload["method"]]][0]
+        if standard is not None:
+            payload["reporting_standard"] = standard
+    payload.setdefault("truncations", [])
+    payload.setdefault("refresh_days", None)
+    payload.setdefault("upstream", None)
+    if "sources" not in payload:
+        payload["sources"] = [
+            {"id": "openalex",
+             "bias_note": PROTOCOL_SOURCE_BIAS_NOTES["openalex"]}]
+    elif isinstance(payload["sources"], list):
+        for entry in payload["sources"]:
+            if (isinstance(entry, dict) and "bias_note" not in entry
+                    and entry.get("id") in PROTOCOL_SOURCE_BIAS_NOTES):
+                entry["bias_note"] = PROTOCOL_SOURCE_BIAS_NOTES[entry["id"]]
+    if "scheme" not in payload:
+        payload["scheme"] = {"id": "openalex_topics", "boundary": [],
+                             "labels": []}
+    elif isinstance(payload["scheme"], dict):
+        payload["scheme"].setdefault("id", "openalex_topics")
+        payload["scheme"].setdefault("boundary", [])
+        payload["scheme"].setdefault("labels", [])
+    if "eligibility" not in payload:
+        payload["eligibility"] = {}
+    if isinstance(payload["eligibility"], dict):
+        eligibility = payload["eligibility"]
+        if ("logic" not in eligibility
+                and payload.get("method") in PROTOCOL_METHOD_FAMILY):
+            eligibility["logic"] = PROTOCOL_FAMILY_LOGIC[
+                PROTOCOL_METHOD_FAMILY[payload["method"]]]
+        eligibility.setdefault("exclude", [])
+        eligibility.setdefault("year_from", None)
+        eligibility.setdefault("year_to", None)
+        eligibility.setdefault("languages", [])
+    payload.setdefault("seeds", [])
+    payload.setdefault("doe_cell_id", None)
+    return payload
+
+
+def validate_protocol(protocol):
+    """Validate one .lit/protocol.json object. Returns a list of problem
+    strings; empty means valid. Problems accumulate in spec check order
+    (unknown/missing keys; types and enums; method/standard pair; family
+    logic; truncations/refresh_days conditionals; upstream ladder; sources;
+    scheme; eligibility; seeds; doe_cell_id; created) and name the JSON
+    path. No early return except a non-dict top level."""
+    problems = []
+    if not isinstance(protocol, dict):
+        return ["protocol must be an object"]
+    for key in protocol:
+        if key not in PROTOCOL_FIELDS:
+            problems.append("unknown key: " + str(key))
+    for field in PROTOCOL_FIELDS:
+        if field not in protocol:
+            problems.append(field + " is required")
+    if "schema_version" in protocol:
+        version = protocol.get("schema_version")
+        if not _protocol_int(version) or version != PROTOCOL_SCHEMA_VERSION:
+            problems.append("schema_version must be "
+                            + str(PROTOCOL_SCHEMA_VERSION))
+    if "purpose" in protocol and not present_str(protocol.get("purpose")):
+        problems.append("purpose must be a non-empty string")
+    if ("purpose_kind" in protocol
+            and protocol.get("purpose_kind") not in PROTOCOL_PURPOSE_KINDS):
+        problems.append("illegal purpose_kind "
+                        + repr(protocol.get("purpose_kind")))
+    if ("method" in protocol
+            and protocol.get("method") not in PROTOCOL_METHODS):
+        problems.append("illegal method " + repr(protocol.get("method")))
+    if ("reporting_standard" in protocol
+            and protocol.get("reporting_standard")
+            not in PROTOCOL_REPORTING_STANDARDS):
+        problems.append("illegal reporting_standard "
+                        + repr(protocol.get("reporting_standard")))
+    if "truncations" in protocol:
+        problems.extend(_protocol_str_list_problems(
+            protocol.get("truncations"), "truncations", False))
+    if "refresh_days" in protocol:
+        refresh = protocol.get("refresh_days")
+        if refresh is not None and (not _protocol_int(refresh) or refresh < 1):
+            problems.append("refresh_days must be null or an integer >= 1")
+    if "upstream" in protocol:
+        upstream = protocol.get("upstream")
+        if upstream is not None:
+            if not isinstance(upstream, dict):
+                problems.append("upstream must be an object or null")
+            else:
+                for key in upstream:
+                    if key not in ("method", "ref"):
+                        problems.append("upstream." + str(key)
+                                        + " is an unknown key")
+                if "method" not in upstream:
+                    problems.append("upstream.method is required")
+                elif upstream.get("method") not in PROTOCOL_METHODS:
+                    problems.append("upstream.method is not a known method: "
+                                    + repr(upstream.get("method")))
+                if "ref" not in upstream:
+                    problems.append("upstream.ref is required")
+                elif not present_str(upstream.get("ref")):
+                    problems.append("upstream.ref must be a non-empty string")
+    method = protocol.get("method")
+    standard = protocol.get("reporting_standard")
+    if (method in PROTOCOL_METHOD_FAMILY
+            and standard in PROTOCOL_REPORTING_STANDARDS):
+        allowed = PROTOCOL_FAMILY_STANDARDS[PROTOCOL_METHOD_FAMILY[method]]
+        if standard not in allowed:
+            problems.append("reporting_standard " + repr(standard)
+                            + " is not allowed for method " + repr(method)
+                            + "; allowed: " + ", ".join(allowed))
+    eligibility = protocol.get("eligibility")
+    logic = eligibility.get("logic") if isinstance(eligibility, dict) else None
+    if (method in PROTOCOL_METHOD_FAMILY
+            and logic in PROTOCOL_ELIGIBILITY_LOGICS):
+        expected = PROTOCOL_FAMILY_LOGIC[PROTOCOL_METHOD_FAMILY[method]]
+        if logic != expected:
+            problems.append("eligibility.logic must be " + expected
+                            + " for method " + repr(method))
+    truncations = protocol.get("truncations")
+    if method == "rapid_review":
+        if isinstance(truncations, list) and not truncations:
+            problems.append("truncations must be non-empty for method "
+                            "'rapid_review'")
+    elif method in PROTOCOL_METHOD_FAMILY:
+        if isinstance(truncations, list) and truncations:
+            problems.append("truncations must be empty unless method is "
+                            "'rapid_review'")
+    refresh_days = protocol.get("refresh_days")
+    if method == "living_systematic_review":
+        if "refresh_days" in protocol and refresh_days is None:
+            problems.append("refresh_days must be an integer >= 1 for "
+                            "method 'living_systematic_review'")
+    elif method in PROTOCOL_METHOD_FAMILY:
+        if refresh_days is not None:
+            problems.append("refresh_days must be null unless method is "
+                            "'living_systematic_review'")
+    upstream = protocol.get("upstream")
+    if isinstance(upstream, dict):
+        upstream_method = upstream.get("method")
+        if (method in PROTOCOL_METHODS
+                and upstream_method in PROTOCOL_METHODS
+                and upstream_method
+                not in PROTOCOL_UPSTREAM_LADDER.get(method, ())):
+            problems.append("upstream.method " + repr(upstream_method)
+                            + " is not on the ladder for method "
+                            + repr(method))
+    if "sources" in protocol:
+        sources = protocol.get("sources")
+        if not isinstance(sources, list):
+            problems.append("sources must be an array")
+        else:
+            if not sources:
+                problems.append("sources must be a non-empty array")
+            seen_sources = set()
+            for i, entry in enumerate(sources):
+                path = "sources[{0}]".format(i)
+                if not isinstance(entry, dict):
+                    problems.append(path + " must be an object")
+                    continue
+                for key in entry:
+                    if key not in ("id", "bias_note"):
+                        problems.append(path + "." + str(key)
+                                        + " is an unknown key")
+                source_id = entry.get("id")
+                if source_id not in PROTOCOL_SOURCE_IDS:
+                    problems.append(path + ".id is not a known source id: "
+                                    + repr(source_id))
+                elif source_id in seen_sources:
+                    problems.append(path + ".id duplicates source "
+                                    + repr(source_id))
+                else:
+                    seen_sources.add(source_id)
+                if not present_str(entry.get("bias_note")):
+                    problems.append(path + ".bias_note must be a "
+                                    "non-empty string")
+            if sources and "openalex" not in seen_sources:
+                problems.append("sources must include openalex")
+    if "scheme" in protocol:
+        scheme = protocol.get("scheme")
+        if not isinstance(scheme, dict):
+            problems.append("scheme must be an object")
+        else:
+            for key in scheme:
+                if key not in ("id", "boundary", "labels"):
+                    problems.append("scheme." + str(key)
+                                    + " is an unknown key")
+            for field in ("id", "boundary", "labels"):
+                if field not in scheme:
+                    problems.append("scheme." + field + " is required")
+            scheme_id = scheme.get("id")
+            if "id" in scheme and scheme_id not in PROTOCOL_SCHEME_IDS:
+                problems.append("scheme.id is not a known scheme id: "
+                                + repr(scheme_id))
+            boundary = scheme.get("boundary")
+            labels = scheme.get("labels")
+            if scheme_id == "openalex_topics":
+                if isinstance(boundary, list):
+                    seen_topics = set()
+                    for i, topic in enumerate(boundary):
+                        if (not isinstance(topic, str)
+                                or not PROTOCOL_TOPIC_RE.match(topic)):
+                            problems.append(
+                                "scheme.boundary[{0}] must be an OpenAlex "
+                                "topic id (T<digits>)".format(i))
+                        elif topic in seen_topics:
+                            problems.append(
+                                "scheme.boundary[{0}] duplicates topic "
+                                .format(i) + repr(topic))
+                        else:
+                            seen_topics.add(topic)
+                elif "boundary" in scheme:
+                    problems.append("scheme.boundary must be an array")
+                if isinstance(labels, list) and labels:
+                    problems.append("scheme.labels must be empty for scheme "
+                                    "'openalex_topics'")
+                elif "labels" in scheme and not isinstance(labels, list):
+                    problems.append("scheme.labels must be an array")
+            elif scheme_id == "user_taxonomy":
+                if isinstance(boundary, list) and boundary:
+                    problems.append("scheme.boundary must be empty for "
+                                    "scheme 'user_taxonomy'")
+                elif "boundary" in scheme and not isinstance(boundary, list):
+                    problems.append("scheme.boundary must be an array")
+                if isinstance(labels, list):
+                    problems.extend(_protocol_str_list_problems(
+                        labels, "scheme.labels", False))
+                    seen_labels = set()
+                    for i, label in enumerate(labels):
+                        if isinstance(label, str) and label.strip():
+                            if label in seen_labels:
+                                problems.append(
+                                    "scheme.labels[{0}] duplicates label "
+                                    .format(i) + repr(label))
+                            seen_labels.add(label)
+                elif "labels" in scheme:
+                    problems.append("scheme.labels must be an array")
+    if "eligibility" in protocol:
+        if not isinstance(eligibility, dict):
+            problems.append("eligibility must be an object")
+        else:
+            for key in eligibility:
+                if key not in PROTOCOL_ELIGIBILITY_FIELDS:
+                    problems.append("eligibility." + str(key)
+                                    + " is an unknown key")
+            for field in PROTOCOL_ELIGIBILITY_FIELDS:
+                if field not in eligibility:
+                    problems.append("eligibility." + field + " is required")
+            if ("logic" in eligibility
+                    and eligibility.get("logic")
+                    not in PROTOCOL_ELIGIBILITY_LOGICS):
+                problems.append("eligibility.logic is not a known "
+                                "eligibility logic: "
+                                + repr(eligibility.get("logic")))
+            if "include" in eligibility:
+                problems.extend(_protocol_str_list_problems(
+                    eligibility.get("include"), "eligibility.include", True))
+            if "exclude" in eligibility:
+                problems.extend(_protocol_str_list_problems(
+                    eligibility.get("exclude"), "eligibility.exclude", False))
+            years = {}
+            for field in ("year_from", "year_to"):
+                if field not in eligibility:
+                    continue
+                year = eligibility.get(field)
+                if year is None:
+                    years[field] = None
+                elif not _protocol_int(year) or not 1000 <= year <= 9999:
+                    problems.append("eligibility." + field
+                                    + " must be a four-digit year or null")
+                else:
+                    years[field] = year
+            if (years.get("year_from") is not None
+                    and years.get("year_to") is not None
+                    and years["year_from"] > years["year_to"]):
+                problems.append("eligibility.year_from must be <= "
+                                "eligibility.year_to")
+            if "languages" in eligibility:
+                languages = eligibility.get("languages")
+                if not isinstance(languages, list):
+                    problems.append("eligibility.languages must be an array")
+                else:
+                    for i, language in enumerate(languages):
+                        if (not isinstance(language, str)
+                                or not PROTOCOL_LANGUAGE_RE.match(language)):
+                            problems.append(
+                                "eligibility.languages[{0}] must be a "
+                                "two-letter ISO 639-1 code".format(i))
+    if "seeds" in protocol:
+        seeds = protocol.get("seeds")
+        if not isinstance(seeds, list):
+            problems.append("seeds must be an array")
+        else:
+            seen_seeds = set()
+            for i, seed in enumerate(seeds):
+                if (not isinstance(seed, str)
+                        or not PAPER_ID_RE.match(seed)):
+                    problems.append("seeds[{0}] must match PAPER_ID_RE "
+                                    "(W<digits> or LOCAL-<token>)".format(i))
+                elif seed in seen_seeds:
+                    problems.append("seeds[{0}] duplicates seed ".format(i)
+                                    + repr(seed))
+                else:
+                    seen_seeds.add(seed)
+    if "doe_cell_id" in protocol:
+        doe_cell_id = protocol.get("doe_cell_id")
+        if doe_cell_id is not None and (
+                not isinstance(doe_cell_id, str)
+                or not PROTOCOL_DOE_CELL_ID_RE.match(doe_cell_id)):
+            problems.append("doe_cell_id must be null or an "
+                            "alphanumeric-led id")
+    if "created" in protocol:
+        created = protocol.get("created")
+        if (not isinstance(created, str)
+                or not PROTOCOL_CREATED_RE.match(created)):
+            problems.append("created must be an ISO 8601 UTC timestamp "
+                            "(YYYY-MM-DDTHH:MM:SSZ)")
+    return problems
+
+
 INDEX_TEMPLATE = r"""> Generated by lit_fetch.py. Do not edit; the next capture or brief write regenerates this file.
 
 # Literature corpus (`.lit/`)
