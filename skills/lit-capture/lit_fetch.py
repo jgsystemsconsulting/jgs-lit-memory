@@ -18,6 +18,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree
 
 from pathlib import Path
 
@@ -2019,12 +2020,20 @@ def crossref_notes(languages, boundary):
     return notes
 
 
-def _crossref_headers():
-    """Polite-pool User-Agent when CROSSREF_MAILTO set; one stderr note
-    line and the default UA otherwise. The address never enters a URL."""
+def crossref_user_agent():
+    """Crossref User-Agent: polite-pool form when CROSSREF_MAILTO is set,
+    else the default UA. The address appears in the UA only, never a URL."""
     mailto = os.environ.get("CROSSREF_MAILTO")
     if mailto:
-        return {"User-Agent": "lit_fetch/1.0 (jgs-lit-memory; mailto:{0})".format(mailto)}
+        return "lit_fetch/1.0 (jgs-lit-memory; mailto:{0})".format(mailto)
+    return UA
+
+
+def _crossref_headers():
+    """Polite-pool headers when CROSSREF_MAILTO set; one stderr note line
+    and the default UA otherwise."""
+    if os.environ.get("CROSSREF_MAILTO"):
+        return {"User-Agent": crossref_user_agent()}
     print("note: crossref without CROSSREF_MAILTO; using public pool",
           file=sys.stderr)
     return None
@@ -2316,6 +2325,355 @@ def europepmc_count(phrases, year_from, year_to):
     if not isinstance(envelope, dict):
         return None
     return envelope.get("hitCount")
+
+
+def _arxiv_query(phrases, year_from, year_to):
+    """arXiv search_query: `(all:"p1" OR all:"p2")` plus a submittedDate
+    clause when either year bound is set (missing side 1991/9999)."""
+    parts = _phrase_list(phrases)
+    query = "(" + " OR ".join('all:"{0}"'.format(phrase) for phrase in parts) + ")"
+    if year_from is not None or year_to is not None:
+        start_year = year_from if year_from is not None else 1991
+        end_year = year_to if year_to is not None else 9999
+        query += " AND submittedDate:[{0}01010000 TO {1}12312359]".format(
+            start_year, end_year)
+    return query
+
+
+def arxiv_search_url(phrases, year_from, year_to, start, max_results):
+    """export.arxiv.org/api/query search URL. `max_results=1` is the
+    count-call form; `max_results=0` is a trap and never used here."""
+    params = {"search_query": _arxiv_query(phrases, year_from, year_to),
+              "start": start, "max_results": max_results}
+    return ("https://export.arxiv.org/api/query?"
+            + urllib.parse.urlencode(params))
+
+
+def arxiv_notes(languages, boundary):
+    """Spec notes: always the submission-date caveat; language/scheme
+    notes when those filters are set (arXiv applies neither)."""
+    notes = ["submittedDate submission date, not publication year"]
+    if languages:
+        notes.append("language filter not applied")
+    if boundary:
+        notes.append("scheme boundary not applied")
+    return notes
+
+
+_arxiv_sleep = time.sleep
+
+
+def _xml_local(tag):
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _xml_children(elem, name):
+    return [child for child in list(elem) if _xml_local(child.tag) == name]
+
+
+def _xml_child_text(elem, name):
+    for child in _xml_children(elem, name):
+        text = "".join(child.itertext()).strip()
+        if text:
+            return text
+    return None
+
+
+def _arxiv_native_id(raw_id):
+    """Entry id -> bare arXiv id: strip the abs/ prefix and version
+    suffix (`2401.00001v3` -> `2401.00001`)."""
+    if not isinstance(raw_id, str):
+        return None
+    text = raw_id.strip()
+    for prefix in ("http://arxiv.org/abs/", "https://arxiv.org/abs/"):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+            break
+    text = re.sub(r"v\d+$", "", text.strip())
+    return text or None
+
+
+def _parse_arxiv_feed(body):
+    """Parse an arXiv Atom feed. Refuses DOCTYPE/ENTITY bodies before
+    parse (ValueError); only entry elements are read, never the
+    feed-level id. Truncated/malformed XML raises ElementTree's
+    ParseError for the Task 5 per-source catch."""
+    text = body if isinstance(body, str) else ""
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        raise ValueError("arxiv feed refused: DOCTYPE/ENTITY in body")
+    root = xml.etree.ElementTree.fromstring(text.encode("utf-8"))
+    entries = _xml_children(root, "entry")
+    total = None
+    for child in list(root):
+        if _xml_local(child.tag) == "totalResults":
+            total = _candidate_year("".join(child.itertext()).strip())
+            break
+    return entries, total
+
+
+def normalize_arxiv_candidate(entry, query, rank):
+    """One Atom <entry> element -> closed candidate, or None on a
+    malformed hit (no bare id). Never reads the feed-level id."""
+    native_id = _arxiv_native_id(_xml_child_text(entry, "id"))
+    if native_id is None:
+        return None
+    doi = None
+    pdf_url = None
+    landing_url = None
+    for child in list(entry):
+        if _xml_local(child.tag) != "link":
+            continue
+        href = (child.get("href") or "").strip()
+        if child.get("title") == "pdf" and href:
+            pdf_url = href
+        elif child.get("rel") == "alternate" and href:
+            landing_url = href
+    for child in list(entry):
+        if _xml_local(child.tag) == "doi":
+            doi = bare_doi("".join(child.itertext()).strip())
+            break
+    authors = []
+    for author in _xml_children(entry, "author"):
+        name = _xml_child_text(author, "name")
+        if name:
+            authors.append(name)
+    published = _xml_child_text(entry, "published") or ""
+    year = _candidate_year(published[:4]) if len(published) >= 4 else None
+    full_text_urls = []
+    if pdf_url:
+        full_text_urls.append({"url": pdf_url, "kind": "pdf", "open": True})
+    if landing_url:
+        full_text_urls.append({"url": landing_url, "kind": "landing",
+                               "open": True})
+    return make_candidate(
+        "arxiv", native_id, query, rank,
+        ids={"doi": doi, "openalex": None, "arxiv": native_id,
+             "pmid": None, "pmcid": None, "s2": None},
+        title=_xml_child_text(entry, "title"),
+        authors=authors, year=year, language=None,
+        abstract=_xml_child_text(entry, "summary"),
+        oa={"is_oa": True, "oa_url": pdf_url}, licences=[],
+        full_text_urls=full_text_urls,
+        source_url="https://arxiv.org/abs/" + native_id)
+
+
+def arxiv_search(phrases, year_from, year_to, limit):
+    """Paginated arXiv fetch: `start` advances by page size; stops at
+    `limit`, an empty page, or the 30,000 API ceiling. Sleeps 3s
+    between requests via the patchable `_arxiv_sleep` hook. Returns
+    (candidates, dropped, count) with count from the first page
+    opensearch:totalResults. A refused (DOCTYPE/ENTITY) feed raises
+    ValueError; truncated XML raises ParseError."""
+    page_size = min(limit, 2000)
+    query = _arxiv_query(phrases, year_from, year_to)
+    candidates = []
+    dropped = 0
+    count = None
+    rank_offset = 0
+    start = 0
+    first = True
+    while len(candidates) < limit:
+        if start >= 30000:
+            break
+        if not first:
+            _arxiv_sleep(3)
+        first = False
+        url = arxiv_search_url(phrases, year_from, year_to, start, page_size)
+        status, headers, body = http_get(url)
+        entries, total = _parse_arxiv_feed(body)
+        if count is None:
+            count = total
+        if not entries:
+            break
+        room = limit - len(candidates)
+        sliced = entries[:room]
+        page_candidates, page_dropped = normalize_candidates(
+            sliced, normalize_arxiv_candidate, query,
+            rank_offset=rank_offset)
+        candidates.extend(page_candidates)
+        dropped += page_dropped
+        rank_offset += len(entries)
+        if count is not None and start + len(entries) >= count:
+            break
+        start += len(entries)
+    return candidates, dropped, count
+
+
+def arxiv_count(phrases, year_from, year_to):
+    """Count call: max_results=1, start=0 (never 0 results, the trap);
+    returns opensearch:totalResults or None on a malformed feed."""
+    url = arxiv_search_url(phrases, year_from, year_to, 0, 1)
+    status, headers, body = http_get(url)
+    entries, total = _parse_arxiv_feed(body)
+    return total
+
+
+def s2_api_key():
+    """SEMANTIC_SCHOLAR_API_KEY from the environment only; None when
+    unset. Sent as the x-api-key header, never in a URL."""
+    key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+    return key if key else None
+
+
+S2_FIELDS = ("paperId,externalIds,title,year,authors,abstract,"
+             "isOpenAccess,openAccessPdf,url,publicationDate")
+
+
+def semantic_scholar_search_url(phrases, year_from, year_to, offset, limit):
+    """api.semanticscholar.org graph search URL: space-joined phrases,
+    year range forms `<from>-<to>` / `<from>-` / `-<to>`, probed fields."""
+    params = {"query": " ".join(_phrase_list(phrases)),
+              "fields": S2_FIELDS, "offset": offset, "limit": limit}
+    if year_from is not None and year_to is not None:
+        params["year"] = "{0}-{1}".format(year_from, year_to)
+    elif year_from is not None:
+        params["year"] = "{0}-".format(year_from)
+    elif year_to is not None:
+        params["year"] = "-{0}".format(year_to)
+    return ("https://api.semanticscholar.org/graph/v1/paper/search?"
+            + urllib.parse.urlencode(params))
+
+
+def semantic_scholar_notes(languages, boundary):
+    """Spec notes: always the relevance/approximate caveat; language and
+    scheme notes when set (S2 applies neither filter)."""
+    notes = ["relevance-ranked; total approximate"]
+    if languages:
+        notes.append("language filter not applied")
+    if boundary:
+        notes.append("scheme boundary not applied")
+    return notes
+
+
+def normalize_s2_candidate(payload, query, rank):
+    """One Semantic Scholar hit -> closed candidate, or None when
+    paperId is missing. Never raises on a malformed hit."""
+    if not isinstance(payload, dict):
+        return None
+    native_id = payload.get("paperId")
+    if not isinstance(native_id, str) or not native_id.strip():
+        return None
+    native_id = native_id.strip()
+    external = payload.get("externalIds")
+    if not isinstance(external, dict):
+        external = {}
+    arxiv_id = external.get("ArXiv")
+    if isinstance(arxiv_id, str) and arxiv_id.strip():
+        arxiv_id = _arxiv_native_id(arxiv_id.strip())
+    else:
+        arxiv_id = None
+    pdf = payload.get("openAccessPdf")
+    pdf_url = None
+    pdf_licence = None
+    pdf_status = None
+    if isinstance(pdf, dict):
+        raw_url = pdf.get("url")
+        if isinstance(raw_url, str) and raw_url.strip():
+            pdf_url = raw_url.strip()
+        raw_licence = pdf.get("license")
+        if isinstance(raw_licence, str) and raw_licence.strip():
+            pdf_licence = raw_licence.strip()
+        raw_status = pdf.get("status")
+        if isinstance(raw_status, str) and raw_status.strip():
+            pdf_status = raw_status.strip()
+    authors = []
+    for author in _list_or_empty(payload.get("authors")):
+        if isinstance(author, dict):
+            name = author.get("name")
+            if isinstance(name, str) and name.strip():
+                authors.append(name.strip())
+    licences = []
+    if pdf_licence:
+        licences.append({"licence": pdf_licence, "applies_to": pdf_status,
+                         "delay_days": None})
+    full_text_urls = []
+    if pdf_url:
+        full_text_urls.append({"url": pdf_url, "kind": "pdf", "open": True})
+    source_url = payload.get("url")
+    if not isinstance(source_url, str) or not source_url.strip():
+        source_url = "https://www.semanticscholar.org/paper/" + native_id
+    return make_candidate(
+        "semantic_scholar", native_id, query, rank,
+        ids={"doi": bare_doi(external.get("DOI")), "openalex": None,
+             "arxiv": arxiv_id,
+             "pmid": _candidate_id_text(external.get("PubMed")),
+             "pmcid": _candidate_id_text(external.get("PubMedCentral")),
+             "s2": native_id},
+        title=payload.get("title"), authors=authors,
+        year=payload.get("year"), language=None,
+        abstract=payload.get("abstract"),
+        oa={"is_oa": payload.get("isOpenAccess") if isinstance(
+                payload.get("isOpenAccess"), bool) else None,
+            "oa_url": pdf_url},
+        licences=licences, full_text_urls=full_text_urls,
+        source_url=source_url)
+
+
+def semantic_scholar_search(phrases, year_from, year_to, limit):
+    """Paginated S2 fetch: `offset` follows `next`; stops at `limit`,
+    absent `next`, or the 1,000-result ceiling. Returns (candidates,
+    dropped, count) with count from the first page `total` (approximate).
+    No key means no request: raises ValueError before any fetch."""
+    api_key = s2_api_key()
+    if not api_key:
+        raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
+    headers = {"x-api-key": api_key}
+    query = " ".join(_phrase_list(phrases))
+    candidates = []
+    dropped = 0
+    count = None
+    rank_offset = 0
+    offset = 0
+    while len(candidates) < limit:
+        if offset >= 1000:
+            break
+        page_limit = min(limit - len(candidates), 100)
+        url = semantic_scholar_search_url(phrases, year_from, year_to,
+                                          offset, page_limit)
+        status, resp_headers, body = http_get(url, headers=headers)
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            break
+        if not isinstance(payload, dict):
+            break
+        if count is None:
+            count = _candidate_year(payload.get("total"))
+        page = payload.get("data")
+        if not isinstance(page, list) or not page:
+            break
+        room = limit - len(candidates)
+        sliced = page[:room]
+        page_candidates, page_dropped = normalize_candidates(
+            sliced, normalize_s2_candidate, query,
+            rank_offset=rank_offset)
+        candidates.extend(page_candidates)
+        dropped += page_dropped
+        rank_offset += len(page)
+        next_offset = payload.get("next")
+        if not isinstance(next_offset, int) or isinstance(next_offset, bool):
+            break
+        if next_offset <= offset:
+            break
+        offset = next_offset
+    return candidates, dropped, count
+
+
+def semantic_scholar_count(phrases, year_from, year_to):
+    """Count call: limit=1; returns `total` (approximate) or None on a
+    malformed envelope. No key raises ValueError before any request."""
+    api_key = s2_api_key()
+    if not api_key:
+        raise ValueError("SEMANTIC_SCHOLAR_API_KEY not set; source skipped")
+    url = semantic_scholar_search_url(phrases, year_from, year_to, 0, 1)
+    status, headers, body = http_get(url, headers={"x-api-key": api_key})
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return _candidate_year(payload.get("total"))
 
 
 def parse_envelope(body):
