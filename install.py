@@ -135,10 +135,6 @@ def install_gemini(src: Path, dest: Path, *, dry: bool) -> None:
     if dry:
         print(f"  would install extension {src.name} -> {dest}")
         return
-    if not (src / "lit_fetch.py").is_file():
-        raise SystemExit(
-            f"refusing Gemini install: {src} has no lit_fetch.py to bundle"
-        )
     if dest.is_symlink() or dest.exists():
         known = (
             dest.is_symlink()
@@ -163,7 +159,9 @@ def install_gemini(src: Path, dest: Path, *, dry: bool) -> None:
     dest.mkdir(parents=True)
     (dest / "GEMINI.md").write_text(body, encoding="utf-8")
     shutil.copy2(src / "SKILL.md", dest / "SKILL.md")
-    shutil.copy2(src / "lit_fetch.py", dest / "lit_fetch.py")
+    script = src / "lit_fetch.py"
+    if script.is_file():
+        shutil.copy2(script, dest / "lit_fetch.py")
     (dest / "gemini-extension.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
