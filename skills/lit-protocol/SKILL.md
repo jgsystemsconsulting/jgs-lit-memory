@@ -133,7 +133,7 @@ skill, then rerun.
    review. Example:
 
 ```json
-{"purpose": "Which QKD protocols demonstrated finite-key security in field trials?", "eligibility": {"include": ["field trial reporting finite-key security analysis"]}}
+{"purpose": "Which QKD protocols demonstrated finite-key security in field trials?", "eligibility": {"include": ["quantum key distribution"]}}
 ```
 
 ```bash

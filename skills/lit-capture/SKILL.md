@@ -10,8 +10,11 @@ description: Capture scholarly papers met in research conversations into this pr
 
 Run this as a procedure. The corpus lives in `.lit/` at the root of the current
 project repo and is git-tracked there. The script `lit_fetch.py` is the only
-component that touches the network. It requests `api.openalex.org` over HTTPS
-and rejects a response whose final host is not that host.
+component that touches the network. It requests the five allowlisted
+HTTPS hosts (`api.openalex.org`, `api.crossref.org`, `www.ebi.ac.uk`,
+`export.arxiv.org`, `api.semanticscholar.org`), pins each request to
+its own host, re-pins every redirect hop, and requires the final host
+to match the request host.
 Everything else is agent reading and writing.
 
 Invoke the script by its installed path so no PATH setup is needed:
