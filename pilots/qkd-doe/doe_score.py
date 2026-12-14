@@ -330,7 +330,7 @@ def main_effects(cell_values):
 def evaluate_thresholds(cell_values, thresholds):
     lines = []
     numeric = {k: v for k, v in (thresholds or {}).items()
-               if isinstance(v, (int, float))}
+               if isinstance(v, (int, float)) and not isinstance(v, bool)}
     if not numeric:
         lines.append("thresholds: RECORD_ONLY (no numeric threshold "
                      "binds a verdict; guard vacuous)")

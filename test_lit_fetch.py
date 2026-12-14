@@ -7701,7 +7701,7 @@ def test_f5_main_effects_signed_contrasts():
     assert ("aliasing: resolution IV (I = -ABCD); main effects clean of "
             "two-factor interactions; two-factor aliases AB = -CD, "
             "AC = -BD, AD = -BC") in text
-    for pair in ("AB=", "AC=", "AD=", "BC=", "BD=", "CD="):
+    for pair in ("AB = ", "AC = ", "AD = ", "BC = ", "BD = ", "CD = "):
         assert pair not in text.replace("AB = -CD", "").replace(
             "AC = -BD", "").replace("AD = -BC", ""), pair
 
