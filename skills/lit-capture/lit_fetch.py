@@ -4480,7 +4480,11 @@ def _screen_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes):
     if not _protocol_int(obj["schema_version"]) or obj["schema_version"] != 1:
         return "schema_version must be 1"
     seq = obj["seq"]
-    if not _protocol_int(seq) or seq <= prev_seq:
+    if not _protocol_int(seq):
+        return "seq must be an integer greater than {0}".format(prev_seq)
+    if prev_seq == 0 and seq != 1:
+        return "first seq must be 1"
+    if seq <= prev_seq:
         return "seq must be an integer greater than {0}".format(prev_seq)
     if (not isinstance(obj["key"], str) or not obj["key"]
             or not isinstance(obj["ids"], dict)
@@ -4510,16 +4514,20 @@ def _screen_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes):
             return "prompt_sha256 must be 64 lowercase hex"
         if sha not in hashes:
             path = confined_path(lit_dir, "screen", "prompts", sha + ".txt")
-            if not path.is_file():
+            try:
+                data = path.read_bytes()
+            except OSError:
                 hashes[sha] = "prompt file missing: " + sha
-            elif hashlib.sha256(path.read_bytes()).hexdigest() != sha:
-                hashes[sha] = "prompt file hash mismatch: " + sha
             else:
-                hashes[sha] = None
+                if hashlib.sha256(data).hexdigest() != sha:
+                    hashes[sha] = "prompt file hash mismatch: " + sha
+                else:
+                    hashes[sha] = None
         if hashes[sha]:
             return hashes[sha]
     sup = obj["supersedes"]
-    if not isinstance(sup, list) or not all(
+    if not isinstance(sup, list) or len(sup) != len(set(
+            s for s in sup if _protocol_int(s))) or not all(
             _protocol_int(s) and s in seen_seqs for s in sup):
         return "supersedes must list earlier seq numbers"
     return None
@@ -4538,7 +4546,7 @@ def _screen_load_log(lit_dir):
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        return [], ["cannot read {0}: {1}".format(path, exc)]
+        return [], ["line 1: cannot read {0}: {1}".format(path, exc)]
     lines, problems, prev, seen, hashes = [], [], 0, set(), {}
     for n, raw in enumerate(text.splitlines(), 1):
         if not raw.strip():

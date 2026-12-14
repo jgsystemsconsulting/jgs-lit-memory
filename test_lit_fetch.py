@@ -5925,10 +5925,42 @@ def test_f3_log_load_problems():
              "line 1: prompt_sha256 must be 64 lowercase hex"),
             ([dict(good, prompt_sha256="1" * 64)],
              "line 1: prompt file missing: " + "1" * 64),
+            ([dict(good, seq=2)], "line 1: first seq must be 1"),
+            ([dict(good, seq=True)],
+             "line 1: seq must be an integer greater than 0"),
+            ([dict(good, decider="bot")],
+             "line 1: decider must be human or llm"),
+            ([dict(good, model=None)],
+             "line 1: llm line needs a non-empty model"),
+            ([good, dict(good, seq=2, supersedes=[1, 1])],
+             "line 2: supersedes must list earlier seq numbers"),
+            ([good, dict(good, seq=2, supersedes=["1"])],
+             "line 2: supersedes must list earlier seq numbers"),
+            ([good, dict(good, seq=2, supersedes=[True])],
+             "line 2: supersedes must list earlier seq numbers"),
         ]
         for lines, want in cases:
             _f3_write_log(lit, lines)
             assert want in lit_fetch._screen_load_log(lit)[1], (want, lines)
+        # promote event: valid line accepted, invalid via/ref rejected
+        promote = {"schema_version": 1, "seq": 1, "event": "promote",
+                   "at": "2026-12-13T00:00:00Z", "key": "k",
+                   "ids": c["ids"], "members": c["members"],
+                   "title": c["title"], "year": c["year"],
+                   "ref": "r1", "entry_key": "e1", "via": "queued"}
+        _f3_write_log(lit, [promote])
+        lines, problems = lit_fetch._screen_load_log(lit)
+        assert problems == [] and [l["seq"] for l in lines] == [1], problems
+        _f3_write_log(lit, [dict(promote, via="other")])
+        assert "line 1: via must be queued or already_queued" in \
+            lit_fetch._screen_load_log(lit)[1]
+        _f3_write_log(lit, [dict(promote, ref="")])
+        assert "line 1: ref and entry_key must be non-empty strings" in \
+            lit_fetch._screen_load_log(lit)[1]
+        # human good line accepted
+        _f3_write_log(lit, [_f3_ev(1, c)])
+        lines, problems = lit_fetch._screen_load_log(lit)
+        assert problems == [] and [l["seq"] for l in lines] == [1], problems
         _f3_write_log(lit, [good])
         prompt = lit / "screen" / "prompts" / (sha + ".txt")
         prompt.write_bytes(prompt.read_bytes() + b"x")
