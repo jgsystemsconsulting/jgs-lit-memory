@@ -6908,6 +6908,9 @@ def _f4_call(fn, *args):
     return code, buf.getvalue()
 
 
+_f4_write_protocol = _f2_write_protocol
+
+
 def test_f4_store_load_problems():
     with tempfile.TemporaryDirectory() as tmp:
         lit = pathlib.Path(tmp)
@@ -6938,12 +6941,29 @@ def test_f4_store_load_problems():
                lit, {"Field trial"})
             assert lines == [] and len(problems) == 1, (bad, lines, problems)
             assert problems[0].startswith("line 1: "), problems
+        _f4_write_log(lit, [dict(good, labels=["Theory", "Field trial"])])
+        lines, problems = lit_fetch._scheme_load_log(
+            lit, {"Field trial", "Theory"})
+        assert lines == [] and len(problems) == 1, (lines, problems)
+        assert problems[0].startswith("line 1: "), problems
         _f4_write_log(lit, [_f4_ev(2, "W123")])
         lines, problems = lit_fetch._scheme_load_log(lit, set())
         assert lines == [] and problems == ["line 1: first seq must be 1"], problems
         _f4_write_log(lit, [good])
         lines, problems = lit_fetch._scheme_load_log(lit, {"Field trial"})
         assert [line["seq"] for line in lines] == [1] and problems == []
+        two = [_f4_ev(1, "W123", labels=["Field trial"]),
+               _f4_ev(2, "W456", labels=["Field trial"], supersedes=[1])]
+        _f4_write_log(lit, two)
+        lines, problems = lit_fetch._scheme_load_log(lit, {"Field trial"})
+        assert [line["seq"] for line in lines] == [1], lines
+        assert len(problems) == 1 and problems[0].startswith("line 2: "), problems
+        dup = [_f4_ev(1, "W123", labels=["Field trial"]),
+               _f4_ev(1, "W123", labels=["Field trial"])]
+        _f4_write_log(lit, dup)
+        lines, problems = lit_fetch._scheme_load_log(lit, {"Field trial"})
+        assert [line["seq"] for line in lines] == [1], lines
+        assert len(problems) == 1 and problems[0].startswith("line 2: "), problems
 
 
 def test_f4_derive_openalex_facets():
@@ -6993,7 +7013,7 @@ def test_f4_derive_user_taxonomy_effective():
     assert view["facets"]["W2"][0] == "out"
     assert view["facets"]["W3"][0] == "conflict"
     assert [line["seq"] for line in view["orphans"]] == [6]
-    assert view["audit_pending"] == []
+    assert view["audit_pending"] == ["W3"]
     view2 = lit_fetch._scheme_view(proto, papers, log[:1])
     assert view2["audit_pending"] == ["W1"]
 

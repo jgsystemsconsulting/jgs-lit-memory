@@ -5146,7 +5146,6 @@ def verb_screen_promote(lit_dir, dry_run):
 # ---------------------------------------------------------------------------
 SCHEME_LOG_PATH = ("scheme", "assignments.jsonl")
 SCHEME_PROMPTS_SUBDIR = ("scheme", "prompts")
-SCHEME_FACETS = ("in", "out", "unknown", "conflict")
 SCHEME_LIST_STATES = ("unknown", "in", "out", "conflict", "audit", "all")
 SCHEME_DEFAULT_LIMIT = 50
 SCHEME_MAX_LIMIT = 1000
@@ -5179,8 +5178,6 @@ def _scheme_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes,
    """First problem of one assignments.jsonl line, or None when valid."""
    if not isinstance(obj, dict):
        return "not a JSON object"
-   if obj.get("event") != "assign":
-       return "event must be assign"
    if set(obj) != set(SCHEME_EVENT_KEYS):
        return "keys do not match the assign event"
    if not _protocol_int(obj["schema_version"]) or obj["schema_version"] != 1:
@@ -5192,6 +5189,8 @@ def _scheme_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes,
        return "first seq must be 1"
    if seq <= prev_seq:
        return "seq must be an integer greater than {0}".format(prev_seq)
+   if obj.get("event") != "assign":
+       return "event must be assign"
    if (not isinstance(obj["paper_id"], str)
            or not PAPER_ID_RE.match(obj["paper_id"])):
        return "paper_id must match paper id (W<digits> or LOCAL-<token>)"
@@ -5216,17 +5215,22 @@ def _scheme_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes,
        if not isinstance(sha, str) or not SHA256_RE.match(sha):
            return "prompt_sha256 must be 64 lowercase hex"
        if sha not in hashes:
-           path = confined_path(lit_dir, *SCHEME_PROMPTS_SUBDIR,
-                                sha + ".txt")
            try:
-               data = path.read_bytes()
+               path = confined_path(lit_dir, *SCHEME_PROMPTS_SUBDIR,
+                                    sha + ".txt")
+           except ValueError:
+               hashes[sha] = "prompt file missing: " + sha
+               path = None
+           try:
+               data = path.read_bytes() if path is not None else b""
            except OSError:
                hashes[sha] = "prompt file missing: " + sha
            else:
-               if hashlib.sha256(data).hexdigest() != sha:
-                   hashes[sha] = "prompt file hash mismatch: " + sha
-               else:
-                   hashes[sha] = None
+               if path is not None:
+                   if hashlib.sha256(data).hexdigest() != sha:
+                       hashes[sha] = "prompt file hash mismatch: " + sha
+                   else:
+                       hashes[sha] = None
        if hashes[sha]:
            return hashes[sha]
    sup = obj["supersedes"]
@@ -5387,9 +5391,9 @@ def _scheme_view(protocol, papers, log):
                facets[pid] = (eff[0], eff[1])
        known = set(paper["id"] for paper in papers)
        orphans = [l for l in log if l["paper_id"] not in known]
-       pending = [pid for pid in _scheme_audit_pending(
+       pending = _scheme_audit_pending(
            {pid: ls for pid, ls in by_paper.items() if pid in known},
-           superseded) if facets[pid][0] != "conflict"]
+           superseded)
    else:
        boundary = set(scheme.get("boundary") or [])
        for paper in papers:
