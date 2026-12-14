@@ -8,11 +8,13 @@ description: Set up a machine-readable review protocol for a new literature revi
 
 # lit-protocol
 
-Run the procedure. A review protocol here means the machine-readable
-file `.lit/protocol.json` recording the purpose, review method, reporting
-standard, declared sources, category scheme, eligibility logic, and
-seed set for one corpus. The corpus-kit completeness protocol is a
-different artefact and this skill does not create it.
+Run the procedure. A review protocol here means the
+machine-readable file `.lit/protocol.json` recording the purpose,
+review method, reporting standard, declared sources, category
+scheme, eligibility logic, and seed set for one corpus. The
+corpus-kit completeness protocol is a different artefact and this
+skill does not create it. Assignment results under the declared
+scheme belong to lit-scheme.
 
 The protocol lives in the `.lit/` root of the current
 project repo and is git-tracked there. This skill ships no script. It

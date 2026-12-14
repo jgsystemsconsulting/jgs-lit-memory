@@ -170,18 +170,20 @@ exits 1. The default pool path is `candidates.json` under `--dir`.
 An `--out` path that resolves outside `--dir` exits 2 before any
 read or write.
 
-Read the report and the pool before promoting anything. The report
-prints one `candidates <id>: fetched=<n>` line per declared source,
-then merged, conflicts, already captured, candidates, unmatched,
-promote, and licence signal counts, then `wrote <path>`. Each
-candidate in `candidates.json` carries a `promote` class (`wid`,
-`doi`, `title`, or `none`) and an inbox grammar `ref` (a bare W-id,
-`doi:<doi>`, `title:<title>`, or `null`). A candidate with no
-OpenAlex id stays in the pool as unmatched. Screening the pool and
-promoting reviewed includes into the inbox belong to the lit-screen
-skill (`--screen`, `--screen-decide`, `--screen-promote`); this
-skill captures them afterward through the usual verbs. `--search`
-and `--candidates` write no inbox entries.
+Read the report and the pool before promoting anything. The
+report prints one `candidates <id>: fetched=<n>` line per
+declared source, then merged, conflicts, already captured,
+candidates, unmatched, promote, and licence signal counts, then
+`wrote <path>`. Each candidate in `candidates.json` carries a
+`promote` class (`wid`, `doi`, `title`, or `none`) and an inbox
+grammar `ref` (a bare W-id, `doi:<doi>`, `title:<title>`, or
+`null`). A candidate with no OpenAlex id stays in the pool as
+unmatched. Screening the pool and promoting reviewed includes
+into the inbox belong to the lit-screen skill (`--screen`,
+`--screen-decide`, `--screen-promote`); this skill captures them
+afterward through the usual verbs. Scheme assignment after
+capture belongs to lit-scheme. `--search` and `--candidates`
+write no inbox entries.
 
 ## When OpenAlex is unavailable
 

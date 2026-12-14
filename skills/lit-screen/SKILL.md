@@ -150,9 +150,10 @@ promote marker per queued or already queued candidate.
 9. Report the final `screen states`, `screen audit`, and `screen
 promote:` summary lines verbatim. Re-run `--screen` first if the
 lines on screen are stale. Then hand the queued entries to
-lit-capture `--inbox` for capture. If `screen promoted` shows a
-retracted count, tell the user to delete that inbox line by hand;
-the script never retracts an entry.
+lit-capture `--inbox` for capture. Post-capture scheme assignment
+belongs to lit-scheme. If `screen promoted` shows a retracted
+count, tell the user to delete that inbox line by hand; the
+script never retracts an entry.
 
 ## Never
 

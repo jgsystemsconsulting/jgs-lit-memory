@@ -5738,20 +5738,20 @@ def build_parser():
     p.add_argument("--screen-promote", action="store_true",
                    help="append reviewed includes to inbox.jsonl; --dry-run previews")
     p.add_argument("--scheme", action="store_true",
-                   help="scheme assignment queue and counts (read-only); "
+                   help="scheme assignment queue and counts (read-only); see "
                         "--state and --limit")
     p.add_argument("--scheme-assign", action="store_true",
-                   help="record user-taxonomy labels --file payload")
+                   help="record user-taxonomy labels from the --file payload")
     p.add_argument("--scheme-check", action="store_true",
                    help="validate scheme store and derivation (read-only)")
     p.add_argument("--state", choices=tuple(dict.fromkeys(
         SCREEN_LIST_STATES + SCHEME_LIST_STATES)), default=None,
         help="with --screen (default unseen) or --scheme (default unknown): "
-             "block list")
+             "block to list")
     p.add_argument("--source", action="append", metavar="ID", default=None,
                    help="with --search: run only this source id (repeatable)")
     p.add_argument("--limit", type=int, default=None,
-                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000); with --screen: max lines per listed block (default 50, range 1-1000); --scheme: max lines per listed block (default 50, range 1-1000)")
+                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000); with --screen: max lines per listed block (default 50, range 1-1000); with --scheme: max lines per listed block (default 50, range 1-1000)")
     p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
                    help="with --harvest: max citing works read per anchor (default 100)")
     p.add_argument("--inbox", action="store_true", help="triage .lit/inbox.jsonl")
