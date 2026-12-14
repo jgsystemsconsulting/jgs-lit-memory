@@ -149,6 +149,8 @@ def test_f5_prereg_counts_all_eight_cells():
         assert len(levels) == 2, (factor, levels)
     for cell_row in pre["cells"]:
         signs = doe_score.CELLS[cell_row["cell"]]
+        parsed = (cell_row["A"], cell_row["B"], cell_row["C"], cell_row["D"])
+        assert parsed == signs["levels"], (cell_row["cell"], parsed)
         assert signs["D"] == -(signs["A"] * signs["B"] * signs["C"])
     obj = json.loads((PILOT / "pilot-protocol.json").read_text(encoding="utf-8"))
     res = doe_score.resolve_seeds(pre["seeds"], obj.get("seeds") or [],
