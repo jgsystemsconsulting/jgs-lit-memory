@@ -30,7 +30,7 @@ Cell table:
 | C7 | scoping | multi | topic-filter | llm-audit |
 | C8 | scoping | multi | keyword | human |
 
-Sign coding: plus (+1) is level 1, minus (-1) is level 0. Cells in signs: C1 (-,-,-,+), C2 (-,-,+,-), C3 (-,+,-,-), C4 (-,+,+,+), C5 (+,-,-,-), C6 (+,-,+,+), C7 (+,+,-,+), C8 (+,+,+,-). D equals the product ABC in every row. Plus cells: A {C5,C6,C7,C8}, B {C3,C4,C7,C8}, C {C2,C4,C6,C8}, D {C1,C4,C6,C7}. Minus cells are the complements.
+Sign coding: plus (+1) is level 1, minus (-1) is level 0. Cells in signs: C1 (-,-,-,+), C2 (-,-,+,-), C3 (-,+,-,-), C4 (-,+,+,+), C5 (+,-,-,-), C6 (+,-,+,+), C7 (+,+,-,+), C8 (+,+,+,-). D equals the negative product ABC in every row. Plus cells: A {C5,C6,C7,C8}, B {C3,C4,C7,C8}, C {C2,C4,C6,C8}, D {C1,C4,C6,C7}. Minus cells are the complements.
 
 ## Held constants
 
@@ -69,28 +69,26 @@ No seed was nominated or confirmed through an OpenAlex topic query.
 |---|---|---|---|---|
 | 1 | Bennett and Brassard 1984, BB84 | 10.1016/j.tcs.2014.05.025 | W2015179126 | expert citation |
 | 2 | Ekert 1991, E91 | 10.1103/physrevlett.67.661 | W2051051926 | expert citation |
-| 3 | Bennett, Brassard, Crepeau, Jozsa, Peres and Wootters 1992 | 10.1103/physrevlett.68.557 | W1997124098 | expert citation |
+| 3 | Bennett, Brassard and Mermin 1992 | 10.1103/physrevlett.68.557 | W1997124098 | expert citation |
 | 4 | Shor and Preskill 2000 | 10.1103/physrevlett.85.441 | W2071764857 | expert citation |
 | 5 | Lo and Chau 1999 | 10.1126/science.283.5410.2050 | W1970006170 | expert citation |
-| 6 | Scarani, Acin, Bibak and Gisin 2009 | 10.1088/1367-2630/11/4/045018 | W2135571249 | survey bibliography |
-| 7 | Lo, Ma and Chen 2005 | 10.1103/physrevlett.92.057901 | W2110033949 | expert citation |
-| 8 | Ma, Fung, Lo and Qi 2012 | 10.1103/physrevlett.108.130503 | W2020272675 | expert citation |
-| 9 | Curty, Lutkenhaus, Lodewyck and Weiss 2004 | 10.1103/physrevlett.93.010502 | W2080956127 | expert citation |
-| 10 | Makarov, Anisimov and Skaar 2006 | 10.1103/physreva.73.032305 | W2074910646 | expert citation |
-| 11 | Tittel, Brendel, Zbinden and Gisin 2000 | 10.1103/physrevlett.84.4729 | W2038359097 | expert citation |
-| 12 | Sasaki et al. 2011 | 10.1088/1367-2630/11/10/105001 | W2063806864 | survey bibliography |
-| 13 | Inamori, Lutkenhaus and Mayers 2007 | 10.1140/epjd/e2007-00010-4 | W1984829133 | expert citation |
-| 14 | Yin et al. 2016, 421 km | 10.1103/physrevlett.121.190502 | W2849152050 | survey bibliography |
-| 15 | Liu et al. 2016, 404 km MDI-QKD | 10.1103/physrevlett.117.190501 | W2472755367 | survey bibliography |
-| 16 | Wang et al. 2019, twin-field experiment | 10.1103/physrevlett.123.100505 | W2912318904 | survey bibliography |
-| 17 | Curty et al. 2003, entanglement-based | 10.1103/physreva.67.062319 | W2005849440 | expert citation |
-| 18 | Weedbrook et al. 2012, Gaussian modulation | 10.1103/physreva.84.062317 | W1988256065 | survey bibliography |
-| 19 | Tomamichel, Lim, Gisin and Renner 2012 | 10.26421/qic11.5-6-2 | W1921705457 | expert citation |
-| 20 | Silberhorn, Ralph and Gisin 2002 | 10.1103/physreva.61.010303 | W2002758003 | expert citation |
-| 21 | Lo, Curty and Tamaki 2014 | 10.1063/1.4903112 | W2122411238 | survey bibliography |
-| 22 | Yuan, Sharpe and Shields 2010 | 10.1038/srep14383 | W2410492503 | survey bibliography |
+| 6 | Koashi 2009 | 10.1088/1367-2630/11/4/045018 | W2135571249 | expert citation |
+| 7 | Scarani, Acin, Ribordy and Gisin 2004 | 10.1103/physrevlett.92.057901 | W2110033949 | expert citation |
+| 8 | Lo, Curty and Qi 2012 | 10.1103/physrevlett.108.130503 | W2020272675 | expert citation |
+| 9 | Jennewein, Simon, Weihs, Weinfurter and Zeilinger 2000 | 10.1103/physrevlett.84.4729 | W2038359097 | expert citation |
+| 10 | Chapuran et al. 2009 | 10.1088/1367-2630/11/10/105001 | W2063806864 | survey bibliography |
+| 11 | Inamori, Lutkenhaus and Mayers 2007 | 10.1140/epjd/e2007-00010-4 | W1984829133 | expert citation |
+| 12 | Boaron et al. 2018, 421 km | 10.1103/physrevlett.121.190502 | W2849152050 | survey bibliography |
+| 13 | Yin et al. 2016, 404 km MDI-QKD | 10.1103/physrevlett.117.190501 | W2472755367 | survey bibliography |
+| 14 | Liu et al. 2019, twin-field experiment | 10.1103/physrevlett.123.100505 | W2912318904 | survey bibliography |
+| 15 | Jouguet, Kunz-Jacques and Leverrier 2011 | 10.1103/physreva.84.062317 | W1988256065 | expert citation |
+| 16 | Ralph 1999 | 10.1103/physreva.61.010303 | W2002758003 | expert citation |
+| 17 | Takemoto et al. 2015 | 10.1038/srep14383 | W2410492503 | survey bibliography |
+| 18 | Lo and Preskill 2007, decoy state | 10.1103/physrevlett.94.230504 | W2047463679 | expert citation |
+| 19 | Gottesman, Lo, Lutkenhaus and Preskill 2004 | 10.26421/qic4.5-1 | W1585033983 | expert citation |
+| 20 | Tang et al. 2013, MDI-QKD polarization demo | 10.1103/physreva.88.052303 | W1964157978 | survey bibliography |
 
-The full seed table ships with 25 candidate rows at preregistration commit; each row's id cell reads RESOLVE until Step 6 replaces it with the resolved storage id. The table above shows the first three rows with their filled shape. The remaining rows follow the same shape: n, citation, DOI (exact string used for the DOI join, no URL prefix), id (RESOLVE then the resolved seed), provenance (one of: expert citation, survey bibliography, anthology).
+The full seed table ships with 20 resolved rows at preregistration commit; each row's id cell carries the resolved storage id. Row shape: n, citation, DOI (exact string used for the DOI join, no URL prefix), id (resolved seed), provenance (one of: expert citation, survey bibliography, anthology).
 
 Freeze rule: the seed set freezes before run 1 at up to 30 expert-anchored PAPER_ID_RE ids with per-seed provenance. The pilot protocol `seeds` field is amendable until run 1 completes. Post-freeze changes are amendments. A set landing below 20 after resolution is a design-power failure and a runbook stop.
 
@@ -111,4 +109,4 @@ Stop conditions, each tied to a shipped observable: OpenAlex budget exhaustion; 
 | n | date | change | reason |
 |---|---|---|---|
 
-Resolution log (parent Step 6, 2026-12-14): 22 seeds resolved and title-verified against stored records. Dropped candidates recorded: BB84 companion DOI 10.5555/1800468.1800471 returned HTTP 404, title fallback resolved the TCS 2014 record; 20 authored DOI guesses returned 404 or resolved to non-QKD papers (fuzzy DOI matches) and dropped without filler replacement; candidates with no single verified title match dropped (verification failed). Set frozen at 22, above the 20 design-power stop.
+Resolution log (parent Step 6, 2026-12-14; corrected at final review): each candidate resolved DOI first, then title, then W-id, and verified against the stored record's title and authors before its row entered the table. Labels name the resolved record's actual authors. Dropped candidates recorded: BB84 companion DOI 10.5555/1800468.1800471 returned HTTP 404, title fallback resolved the TCS 2014 record; authored DOI guesses that returned 404 dropped; guesses whose fuzzy DOI match landed on a different paper dropped or relabelled to that paper's actual authors where the record itself is a QKD anchor; candidates with no single verified title match dropped (verification failed). Set frozen at 20, at the design-power stop. Amendment rule: the pilot protocol seeds field stays amendable until run 1 completes; post-commit edits append amendment log rows in the table below and never rewrite recorded text; a threshold amendment after any cell search run invalidates the preregistration and the analysis reads exploratory.

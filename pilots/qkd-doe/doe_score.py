@@ -50,8 +50,9 @@ _SOURCE_KNOBS = {
 _BOUNDARY_KNOBS = {-1: ["T10020"], 1: []}
 _DEPTH_KNOBS = {-1: "human", 1: "llm-audit"}
 
-_RESPONSES = ("recall_candidates", "recall_captured", "precision",
-              "coverage", "agreement")
+RESPONSES = ("recall_candidates", "recall_captured", "precision",
+             "coverage", "agreement")
+_RESPONSES = RESPONSES
 
 _ALIAS_BLOCK = (
     "aliasing: resolution IV (I = -ABCD); main effects clean of "
@@ -85,6 +86,7 @@ def parse_preregistration(text):
     commit_at = None
     seeds = []
     dois = {}
+    thresholds = {}
     amendments = 0
     in_amendments = False
     for line in lines:
@@ -110,8 +112,19 @@ def parse_preregistration(text):
         if len(row) >= 5 and row[3] != "RESOLVE":
             seeds.append(row[3])
             dois[row[3]] = row[2]
+    for row in _table_rows(lines, "| response | threshold |"):
+        if len(row) >= 2 and row[0] in RESPONSES and row[1]:
+            raw = row[1]
+            if raw == "RECORD_ONLY":
+                thresholds[row[0]] = raw
+            else:
+                try:
+                    thresholds[row[0]] = float(raw)
+                except ValueError:
+                    thresholds[row[0]] = raw
     return {"cells": cells, "commit_at": commit_at, "seeds": seeds,
-            "dois": dois, "amendments": amendments}
+            "dois": dois, "amendments": amendments,
+            "thresholds": thresholds}
 
 def resolve_seeds(prereg_seeds, protocol_seeds, doi_map):
     if list(prereg_seeds) == list(protocol_seeds):
@@ -171,15 +184,72 @@ def read_candidates(cell_dir):
 
 def read_papers(cell_dir):
     papers = []
+    reasons = []
     folder = cell_dir / "papers"
     if not folder.exists():
-        return papers
+        return papers, reasons
     for path in sorted(folder.glob("*.json")):
         try:
             papers.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            reasons.append("{0}: {1}".format(path.name, exc))
+    return papers, reasons
+
+
+def cell_protocol_problems(cell, protocol, pilot_obj, knob):
+    problems = []
+    def check(field, actual, expected):
+        if actual != expected:
+            problems.append("{0} mismatch: {1!r} != {2!r}".format(
+                field, actual, expected))
+    check("method", protocol.get("method"), knob["method"])
+    check("reporting_standard", protocol.get("reporting_standard"),
+          knob["reporting_standard"])
+    eligibility = protocol.get("eligibility") or {}
+    check("eligibility.logic", eligibility.get("logic"), knob["logic"])
+    source_ids = [e.get("id") if isinstance(e, dict) else e
+                  for e in protocol.get("sources") or []]
+    check("sources", source_ids, knob["sources_ids"])
+    scheme = protocol.get("scheme") or {}
+    pilot_scheme = pilot_obj.get("scheme") or {}
+    check("scheme.id", scheme.get("id"),
+          pilot_scheme.get("id") or "openalex_topics")
+    check("scheme.boundary", scheme.get("boundary"), knob["boundary"])
+    check("doe_cell_id", protocol.get("doe_cell_id"), cell)
+    check("seeds", protocol.get("seeds") or [],
+          pilot_obj.get("seeds") or [])
+    return problems
+
+
+def _basis_capture_problems(cell_dir, expected_lines):
+    prefixes = ("scheme basis:", "scheme by-source:", "scheme circularity:")
+    want = {}
+    for line in expected_lines:
+        for prefix in prefixes:
+            if line.startswith(prefix):
+                want[prefix] = line
+    path = cell_dir / "scheme.stdout.txt"
+    if not path.exists():
+        return ["scheme capture missing (scheme.stdout.txt)"]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return ["scheme capture unreadable: {0}".format(exc)]
+    got = {}
+    for line in text.splitlines():
+        for prefix in prefixes:
+            if line.startswith(prefix):
+                got[prefix] = line
+    problems = []
+    for prefix in prefixes:
+        if prefix not in want:
             continue
-    return papers
+        if prefix not in got:
+            problems.append("{0} missing in scheme capture".format(prefix))
+        elif got[prefix] != want[prefix]:
+            problems.append("{0} mismatch: capture {1!r} != derived {2!r}"
+                            .format(prefix, got[prefix], want[prefix]))
+    return problems
 
 
 def _member_native_ids(cand):
@@ -331,10 +401,26 @@ def evaluate_thresholds(cell_values, thresholds):
     lines = []
     numeric = {k: v for k, v in (thresholds or {}).items()
                if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    effects = main_effects(cell_values)
+    for factor in FACTORS:
+        for name in RESPONSES:
+            eff = effects[factor][name]
+            if eff["effect"] is None:
+                lines.append(
+                    "main {0} {1}: effect=absent "
+                    "plus_cells={2} minus_cells={3}".format(
+                        factor, name, ",".join(eff["plus_cells"]),
+                        ",".join(eff["minus_cells"])))
+            else:
+                lines.append(
+                    "main {0} {1}: plus={2:.4f} minus={3:.4f} effect={4:.4f} "
+                    "plus_cells={5} minus_cells={6}".format(
+                        factor, name, eff["plus"], eff["minus"],
+                        eff["effect"], ",".join(eff["plus_cells"]),
+                        ",".join(eff["minus_cells"])))
     if not numeric:
         lines.append("thresholds: RECORD_ONLY (no numeric threshold "
                      "binds a verdict; guard vacuous)")
-        effects = main_effects(cell_values)
         for factor in FACTORS:
             eff = effects[factor]["recall_captured"]
             if eff["effect"] is None:
@@ -343,20 +429,22 @@ def evaluate_thresholds(cell_values, thresholds):
                     "plus={1} minus={2})".format(
                         factor, ",".join(eff["plus_cells"]),
                         ",".join(eff["minus_cells"])))
+            elif eff["effect"] == 0:
+                lines.append(
+                    "win {0}: tie effect=0.0000 guard=vacuous".format(factor))
             else:
-                direction = "plus" if eff["effect"] >= 0 else "minus"
+                direction = "plus" if eff["effect"] > 0 else "minus"
                 lines.append(
                     "win {0}: direction {1} effect={2:.4f} "
                     "guard=vacuous".format(factor, direction, eff["effect"]))
         lines.append(_ALIAS_BLOCK)
         return lines, False
     failed = False
-    effects = main_effects(cell_values)
     for factor in FACTORS:
         recall_eff = effects[factor]["recall_captured"]["effect"]
         direction = None
-        if recall_eff is not None:
-            direction = "plus" if recall_eff >= 0 else "minus"
+        if recall_eff is not None and recall_eff != 0:
+            direction = "plus" if recall_eff > 0 else "minus"
         suppressed = False
         for name, bar in sorted(numeric.items()):
             for cell in CELLS:
@@ -368,8 +456,12 @@ def evaluate_thresholds(cell_values, thresholds):
                 value = values.get(name)
                 if value is not None and value < bar:
                     suppressed = True
-        if direction is None:
+        if recall_eff is None:
             lines.append("win {0}: no read".format(factor))
+        elif recall_eff == 0:
+            lines.append(
+                "win {0}: tie effect=0.0000 (no direction; "
+                "numeric guard not applied)".format(factor))
         elif suppressed:
             failed = True
             lines.append(
@@ -398,22 +490,23 @@ def score_cell(cell_dir, cell, pilot_obj):
         lines = ["FAIL {0}: {1}".format(cell, p) for p in problems]
         return ({"cell": cell, "failed": True, "complete": "incomplete",
                  "pool": 0, "decided": 0}, lines, True)
+    knob = cell_knobs(cell, pilot_obj)
+    conformance = cell_protocol_problems(cell, protocol, pilot_obj, knob)
     proto_view = dict(protocol)
     pilot_scheme = pilot_obj.get("scheme") or {}
-    knob = cell_knobs(cell, pilot_obj)
     proto_view["scheme"] = {"id": pilot_scheme.get("id") or "openalex_topics",
                             "boundary": knob["boundary"], "labels": []}
     screen_log, screen_problems = lit_fetch._screen_load_log(cell_dir)
     scheme = proto_view["scheme"]
     declared = set(scheme.get("labels") or [])
     scheme_log, scheme_problems = lit_fetch._scheme_load_log(cell_dir, declared)
-    if screen_problems or scheme_problems:
-        lines = (["FAIL {0}: {1}".format(cell, p) for p in screen_problems]
-                 + ["FAIL {0}: {1}".format(cell, p) for p in scheme_problems])
-        return ({"cell": cell, "failed": True, "complete": "incomplete",
-                 "pool": 0, "decided": 0}, lines, True)
+    fail_lines = ["FAIL {0}: {1}".format(cell, x) for x in conformance]
+    fail_lines += ["FAIL {0}: {1}".format(cell, x) for x in screen_problems]
+    fail_lines += ["FAIL {0}: {1}".format(cell, x) for x in scheme_problems]
     cands, reason = read_candidates(cell_dir)
-    papers = read_papers(cell_dir)
+    papers, paper_reasons = read_papers(cell_dir)
+    fail_lines += ["FAIL {0}: corrupt papers/{1}".format(cell, r)
+                   for r in paper_reasons]
     seeds = list(pilot_obj.get("seeds") or [])
     _, prereg = load_pilot(cell_dir.parents[1])
     doi_map = prereg["dois"]
@@ -424,6 +517,15 @@ def score_cell(cell_dir, cell, pilot_obj):
     pool = len(cands) if cands is not None else 0
     decide_lines = sum(1 for l in screen_log if l.get("event") == "decide")
     status, target = completeness(pool, decide_lines)
+    if knob["depth"] == "llm-audit" and view is not None:
+        audit = view["audit"]
+        if audit["llm"] > 0 and audit["audited"] < audit["need"]:
+            fail_lines.append(
+                "FAIL {0}: depth llm-audit audit incomplete "
+                "audited={1} need={2} llm={3}".format(
+                    cell, audit["audited"], audit["need"], audit["llm"]))
+    capture_problems = _basis_capture_problems(cell_dir, resp["basis_lines"])
+    fail_lines += ["FAIL {0}: {1}".format(cell, x) for x in capture_problems]
     capture = cell_dir / "scheme.stdout.txt"
     if not capture.exists():
         status = "incomplete"
@@ -444,7 +546,7 @@ def score_cell(cell_dir, cell, pilot_obj):
         if pair[0] is not None and pair[1]:
             values[name] = pair[0] / pair[1]
     levels = ",".join(knob["levels"])
-    lines = []
+    lines = list(fail_lines)
     lines.append("cell {0}: levels={1} pool={2} decided={3} "
                  "complete={4} target={5}".format(
                      cell, levels, pool, resp["decided"], status, target))
@@ -461,10 +563,13 @@ def score_cell(cell_dir, cell, pilot_obj):
         cell, resp["audit_counts"][0], resp["audit_counts"][1]))
     for basis in resp["basis_lines"]:
         lines.append("cell {0}: {1}".format(cell, basis))
-    if not capture.exists():
-        lines.append("cell {0}: scheme capture missing "
-                     "(scheme.stdout.txt)".format(cell))
-    return values, lines, False
+    failed = bool(fail_lines)
+    if failed:
+        values = {"cell": cell, "failed": True, "complete": status,
+                  "pool": pool, "decided": resp["decided"]}
+        for name in RESPONSES:
+            values[name] = None
+    return values, lines, failed
 
 def _earliest_search_at(cells_root):
     earliest = None
@@ -496,11 +601,16 @@ def main(argv):
         print("error: pilot directory absent: {0}".format(pilot),
               file=sys.stderr)
         return 2
-    pilot_obj, prereg = load_pilot(pilot)
+    try:
+        pilot_obj, prereg = load_pilot(pilot)
+    except (OSError, ValueError) as exc:
+        print("error: cannot load pilot in {0}: {1}".format(pilot, exc),
+              file=sys.stderr)
+        return 2
     seeds = resolve_seeds(prereg["seeds"], pilot_obj.get("seeds") or [],
                           prereg["dois"])
     cells_root = pilot / "cells"
-    commit_at = prereg["commit_at"] or pilot_obj.get("commit_at")
+    commit_at = prereg["commit_at"]
     earliest = _earliest_search_at(cells_root) if cells_root.exists() else None
     if commit_at and earliest and commit_at > earliest:
         print("warn: preregistration commit {0} postdates earliest "
@@ -522,7 +632,7 @@ def main(argv):
         any_failed = any_failed or failed
         for line in lines:
             print(line)
-    thresholds = pilot_obj.get("thresholds") or {}
+    thresholds = prereg.get("thresholds") or {}
     analysis, threshold_failed = evaluate_thresholds(cell_values, thresholds)
     print("analysis:")
     for line in analysis:

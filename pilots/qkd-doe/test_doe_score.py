@@ -56,7 +56,13 @@ def _render_prereg(commit_at="2026-01-01", seed_rows=None):
         levels = doe_score.CELLS[cell]["levels"]
         lines.append("| {0} | {1} | {2} | {3} | {4} |".format(
             cell, levels[0], levels[1], levels[2], levels[3]))
-    lines += ["", "| n | citation | doi | id | provenance |",
+    lines += ["", "| response | threshold |", "|---|---|",
+              "| recall_candidates | RECORD_ONLY |",
+              "| recall_captured | RECORD_ONLY |",
+              "| precision | RECORD_ONLY |",
+              "| coverage | RECORD_ONLY |",
+              "| agreement | RECORD_ONLY |", "",
+              "| n | citation | doi | id | provenance |",
               "|---|---|---|---|---|"]
     for n, cit, doi, sid, prov in rows:
         lines.append("| {0} | {1} | {2} | {3} | {4} |".format(
@@ -81,12 +87,6 @@ def build_tree(root, with_pool=True, commit_at="2026-01-01",
         "scheme": {"id": "openalex_topics", "boundary": [TOPIC]},
         "seeds": seeds,
         "doe_cell_id": None,
-        "thresholds": {"recall_candidates": "RECORD_ONLY",
-                       "recall_captured": "RECORD_ONLY",
-                       "precision": "RECORD_ONLY",
-                       "coverage": "RECORD_ONLY",
-                       "agreement": "RECORD_ONLY"},
-        "commit_at": commit_at,
         "created": "2026-12-14T00:00:00Z",
     }
     (root / "pilot-protocol.json").write_text(
@@ -98,6 +98,9 @@ def build_tree(root, with_pool=True, commit_at="2026-01-01",
         cell_dir = root / "cells" / cell
         cell_dir.mkdir(parents=True, exist_ok=True)
         payload = _protocol(seeds, knob["boundary"], cell)
+        payload["method"] = knob["method"]
+        payload["reporting_standard"] = knob["reporting_standard"]
+        payload["eligibility"]["logic"] = knob["logic"]
         payload["sources"] = knob["sources_list"]
         (cell_dir / "protocol.json").write_text(
             json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -181,6 +184,63 @@ def test_f5_scorer_stdout_contract():
         code, out, err = _run_main(["doe_score.py", str(bad)])
         assert code == 1, (code, out, err)
         assert any(line.startswith("FAIL C1:") for line in out.splitlines())
+        # I4 conformance: mutate one cell knob, expect FAIL naming field.
+        conf_root = pathlib.Path(tmp) / "conf"
+        conf_root.mkdir(parents=True, exist_ok=True)
+        conf = build_tree(conf_root)
+        c1p = conf / "cells" / "C1" / "protocol.json"
+        cobj = json.loads(c1p.read_text(encoding="utf-8"))
+        cobj["doe_cell_id"] = "C2"
+        c1p.write_text(json.dumps(cobj, indent=2) + chr(10), encoding="utf-8")
+        code, out, err = _run_main(["doe_score.py", str(conf)])
+        assert code == 1, (code, out, err)
+        assert any(line.startswith("FAIL C1:") and "doe_cell_id" in line for line in out.splitlines()), out
+        # I3 capture: corrupt scheme.stdout.txt basis line, expect FAIL.
+        cap_root = pathlib.Path(tmp) / "cap"
+        cap_root.mkdir(parents=True, exist_ok=True)
+        cap = build_tree(cap_root)
+        cap_file = cap / "cells" / "C3" / "scheme.stdout.txt"
+        cap_file.write_text("scheme basis: forged" + chr(10), encoding="utf-8")
+        code, out, err = _run_main(["doe_score.py", str(cap)])
+        assert code == 1, (code, out, err)
+        assert any(line.startswith("FAIL C3:") and "scheme basis:" in line for line in out.splitlines()), out
+        # minor: corrupt papers/*.json prints reason line, not silent skip.
+        cor_root = pathlib.Path(tmp) / "cor"
+        cor_root.mkdir(parents=True, exist_ok=True)
+        cor = build_tree(cor_root)
+        (cor / "cells" / "C1" / "papers" / "bad.json").write_text("BADJSON" + chr(10), encoding="utf-8")
+        code, out, err = _run_main(["doe_score.py", str(cor)])
+        assert code == 1, (code, out, err)
+        assert any(line.startswith("FAIL C1:") and "corrupt papers/" in line and "bad.json" in line for line in out.splitlines()), out
+        # minor: missing pilot files -> error: + exit 2, no traceback.
+        empty = pathlib.Path(tmp) / "empty"
+        empty.mkdir(parents=True, exist_ok=True)
+        code, out, err = _run_main(["doe_score.py", str(empty)])
+        assert code == 2 and err.startswith("error:") and "Traceback" not in err, (code, err)
+        # I4 depth: llm-audit cell with unaudited llm decides FAILs.
+        dep_root = pathlib.Path(tmp) / "dep"
+        dep_root.mkdir(parents=True, exist_ok=True)
+        dep = build_tree(dep_root)
+        cand = json.loads((dep / "cells" / "C1" / "candidates.json").read_text(encoding="utf-8"))["candidates"][0]
+        prompt_bytes = b"fixture prompt" + chr(10).encode("utf-8")
+        import hashlib as _hl
+        prompt_sha = _hl.sha256(prompt_bytes).hexdigest()
+        prompt_path = dep / "cells" / "C1" / "screen" / "prompts" / (prompt_sha + ".txt")
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_bytes(prompt_bytes)
+        ev = {"schema_version": 1, "seq": 1, "event": "decide",
+              "at": "2026-12-13T00:00:00Z", "key": cand["key"],
+              "ids": cand["ids"], "members": cand["members"],
+              "title": cand["title"], "year": cand["year"],
+              "state": "include", "reason": "fixture", "decider": "llm",
+              "model": "glm-5.3", "prompt_sha256": prompt_sha,
+              "supersedes": []}
+        logp = dep / "cells" / "C1" / "screen" / "decisions.jsonl"
+        logp.parent.mkdir(parents=True, exist_ok=True)
+        logp.write_text(json.dumps(ev) + chr(10), encoding="utf-8")
+        code, out, err = _run_main(["doe_score.py", str(dep)])
+        assert code == 1, (code, out, err)
+        assert any(line.startswith("FAIL C1:") and "depth llm-audit" in line for line in out.splitlines()), out
 
 
 def test_f5_scorer_ignores_missing_pool():

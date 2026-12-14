@@ -7443,7 +7443,7 @@ def _f5_score():
 F5_SEED_WID = "W101"
 
 
-def _f5_pilot_obj(seeds=None, thresholds=None):
+def _f5_pilot_obj(seeds=None):
     obj = {
         "purpose": "quantum key distribution",
         "method": "systematic_review",
@@ -7456,14 +7456,6 @@ def _f5_pilot_obj(seeds=None, thresholds=None):
         "scheme": {"id": "openalex_topics", "boundary": ["T10020"]},
         "seeds": list(seeds) if seeds is not None else [F5_SEED_WID],
         "doe_cell_id": None,
-        "thresholds": thresholds if thresholds is not None else {
-            "recall_candidates": "RECORD_ONLY",
-            "recall_captured": "RECORD_ONLY",
-            "precision": "RECORD_ONLY",
-            "coverage": "RECORD_ONLY",
-            "agreement": "RECORD_ONLY",
-        },
-        "commit_at": "2026-01-01",
         "created": "2026-12-14T00:00:00Z",
     }
     return obj
@@ -7505,7 +7497,7 @@ def test_f5_seed_set_roundtrip():
     str_src["sources"] = ["openalex"]
     assert any("sources" in p for p in lit_fetch.validate_protocol(str_src))
     ok = _f4_protocol()
-    ok["sources"] = scorer.CELLS["C4"]["sources_list"] if False else [
+    ok["sources"] = [
         {"id": "openalex", "bias_note": "a"},
         {"id": "crossref", "bias_note": "b"},
         {"id": "europepmc", "bias_note": "c"},
@@ -7514,9 +7506,22 @@ def test_f5_seed_set_roundtrip():
     assert lit_fetch.validate_protocol(ok) == []
     pilot = pathlib.Path(__file__).resolve().parent / "pilots" / "qkd-doe"
     obj = json.loads((pilot / "pilot-protocol.json").read_text(encoding="utf-8"))
-    payload = {k: v for k, v in obj.items() if k in lit_fetch.PROTOCOL_FIELDS}
-    lit_fetch.apply_protocol_defaults(payload)
-    assert lit_fetch.validate_protocol(payload) == []
+    # RAW committed file must validate unfiltered (C2): no key filtering.
+    assert set(obj) <= set(lit_fetch.PROTOCOL_FIELDS), sorted(obj)
+    raw = lit_fetch.apply_protocol_defaults(dict(obj))
+    assert lit_fetch.validate_protocol(raw) == [], lit_fetch.validate_protocol(raw)
+    # verb_init_protocol shape: --init-protocol into a temp cell dir exits 0.
+    sealed = pathlib.Path(__file__).resolve().parent / "pilots" / "qkd-doe" / "pilot-protocol.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        cell_dir = pathlib.Path(tmp) / "C1"
+        cell_dir.mkdir(parents=True, exist_ok=True)
+        buf = io.StringIO()
+        import contextlib as _ctx
+        with _ctx.redirect_stdout(buf):
+            code = lit_fetch.verb_init_protocol(cell_dir, sealed)
+        out = buf.getvalue()
+        assert code == 0, out
+        assert (cell_dir / "protocol.json").exists()
     pre = scorer.parse_preregistration(
         (pilot / "preregistration.md").read_text(encoding="utf-8"))
     assert [c["cell"] for c in pre["cells"]] == ["C%d" % i for i in range(1, 9)]
@@ -7695,6 +7700,15 @@ def test_f5_main_effects_signed_contrasts():
     assert d["effect"] == 0.0
     lines, failed = scorer.evaluate_thresholds(base, {"precision": "RECORD_ONLY"})
     assert failed is False
+    assert any(x.startswith("main A recall_captured: plus=1.0000 minus=0.0000 effect=1.0000") and "plus_cells=C5,C6,C7,C8" in x and "minus_cells=C1,C2,C3,C4" in x for x in lines), lines
+    for factor in "ABCD":
+        for resp in scorer.RESPONSES:
+            needle = "main {0} {1}:".format(factor, resp)
+            matching = [x for x in lines if x.startswith(needle)]
+            assert matching, needle
+            assert any(("plus=" in x and "minus=" in x and "effect=" in x and "plus_cells=" in x and "minus_cells=" in x) or "effect=absent" in x for x in matching), matching
+    assert not any(x.startswith("win") and "direction plus effect=0" in x for x in lines), lines
+    assert any(x.startswith("win B: tie") for x in lines), lines
     text = "\n".join(lines)
     # Ponytail: alias block reconciled to landed f8642ff scorer (signed
     # AB = -CD etc.); brief pin predates canonical-generator fix.
@@ -7718,10 +7732,12 @@ def test_f5_win_rule_guard_vacuous_record_only():
     lines, failed = scorer.evaluate_thresholds(
         values, {"precision": "RECORD_ONLY", "recall_captured": "RECORD_ONLY"})
     assert failed is False
-    assert lines[0] == ("thresholds: RECORD_ONLY (no numeric threshold "
-                        "binds a verdict; guard vacuous)")
+    assert any(x == ("thresholds: RECORD_ONLY (no numeric threshold "
+                     "binds a verdict; guard vacuous)") for x in lines), lines
+    assert lines[0].startswith("main A recall_candidates:"), lines[0]
     assert any(line == "win A: direction plus effect=1.0000 guard=vacuous"
                for line in lines), lines
+    assert any(x.startswith("win ") and "tie" in x for x in lines), lines
     lines, failed = scorer.evaluate_thresholds(values, {"precision": 0.5})
     assert failed is True
     assert any(line == ("win A: suppressed (numeric guard violated in "
