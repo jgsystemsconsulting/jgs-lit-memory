@@ -6587,6 +6587,7 @@ def test_f3_promote_refusals():
         _f3_decide(lit, tmp, _f3_human(("doi:" + F3_DOI, "include")))
         (lit / "inbox.jsonl").write_text(
             json.dumps({"ref": "doi:" + F3_DOI}) + "\n" +
+            json.dumps({"ref": "W22"}) + "\n" +
             json.dumps({"ref": "title:zzz|2021"}) + "\n", encoding="utf-8")
         big = _f3_rec("openalex", "W22", doi=F3_DOI, wid="W22")
         big["key"] = "wid:W22"
@@ -6602,7 +6603,7 @@ def test_f3_promote_refusals():
         assert rc == 0 and out.getvalue().splitlines() == [
             "skip wid:W22: already queued doi:" + F3_DOI,
             "screen promote: queued=0 skipped=1 held=0"], out.getvalue()
-        assert len(_f3_inbox(lit)) == 2
+        assert len(_f3_inbox(lit)) == 3
         events = [json.loads(l) for l in (
             lit / "screen" / "decisions.jsonl").read_text(
                 encoding="utf-8").splitlines() if l.strip()]
