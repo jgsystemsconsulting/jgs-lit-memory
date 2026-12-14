@@ -7,7 +7,7 @@ set -euo pipefail
 
 OWNER="jgsystemsconsulting"
 REPO="jgs-lit-memory"
-DESCRIPTION="Capture academic papers (DOI, arXiv, OpenAlex id, or title) into a git-tracked literature corpus with a citation graph and offline inbox, inside each project. Your coding agent queries it before re-searching. Three skills (lit-capture, lit-protocol, lit-screen) for Claude Code, ZCode, Cursor, Codex, Gemini CLI, Copilot."
+DESCRIPTION="Capture academic papers (DOI, arXiv, OpenAlex id, or title) into a git-tracked literature corpus with a citation graph and offline inbox, inside each project. Your coding agent queries it before re-searching. Four skills (lit-capture, lit-protocol, lit-screen, lit-scheme) for Claude Code, ZCode, Cursor, Codex, Gemini CLI, Copilot."
 HOMEPAGE="https://jgsystemsconsulting.github.io/jgs-lit-memory/"
 # >=6 topics: product class + one per supported agent host + domain tags (RR-B-21).
 # Reviewed 2026-09-17 against topic-page browse traffic; zotero/bibliography

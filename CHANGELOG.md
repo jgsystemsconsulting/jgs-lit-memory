@@ -8,6 +8,16 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
 
 ## [Unreleased]
 
+- New scheme assignment verbs and `lit-scheme` skill (F4). `--scheme` derives
+  each captured paper's facet read-only and prints the search-basis and
+  circularity account; `--scheme-assign --file` records `user_taxonomy` labels in
+  `scheme/assignments.jsonl` with LLM prompts content-addressed under
+  `scheme/prompts/`; `--scheme-check` validates the store and derivation
+  read-only. Under `openalex_topics` assignment derives from stored
+  `primary_topic` against the declared boundary and writes nothing. No network
+  call, no LLM call, and no circularity check: the script prints `NOT_RUN` and
+  claims no corpus-wide purity. Skill count surfaces move 3 to 4. No version bump.
+
 - New screening verbs and `lit-screen` skill. `--screen` prints the
   screening queue and counts read-only; `--screen-decide --file`
   records include, exclude, and ambiguous decisions with reasons in

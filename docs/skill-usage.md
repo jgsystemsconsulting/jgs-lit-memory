@@ -18,7 +18,7 @@
 - A project repo you run research conversations in. The `.lit/` corpus lives
   at that repo's root and is git-tracked there.
 - For review protocols (`--init-protocol`, `--protocol-check`): the `lit-capture`
-  skill installed, since `lit-protocol` and `lit-screen` ship `SKILL.md`
+  skill installed, since `lit-protocol`, `lit-screen`, and `lit-scheme` ship `SKILL.md`
   only and run the shared `lit_fetch.py` script from that install.
 
 ## Install
@@ -150,6 +150,8 @@ dictated human notes this turn. After updating this repo, re-run
   candidates.json         merged candidate pool (rebuilt each run)
   screen/decisions.jsonl  screening decisions and promote markers (append-only)
   screen/prompts/<sha256>.txt  exact LLM screening prompts, content-addressed
+  scheme/assignments.jsonl   scheme assignment events under user_taxonomy (append-only)
+  scheme/prompts/<sha256>.txt  exact LLM scheme prompts, content-addressed
   SKILL.md                generated corpus contract; never hand-edited
 ```
 
@@ -283,6 +285,45 @@ already queued in the inbox (which writes only the marker). Need is
 member came from arXiv. `--dry-run` prints `would queue` lines and
 writes nothing. Decisions changed after promotion do not retract the
 inbox entry; `--screen` counts them as retracted.
+
+## Scheme assignment
+
+`lit-scheme` assigns each captured paper a facet under the one scheme the
+protocol declares, through three verbs that make no network call and no
+LLM call. `--scheme` is read-only: it prints the scheme id, the basis,
+boundary, by-source, facets, and circularity lines, then the chosen queue
+block (default `unknown`, plus `in`, `out`, `conflict`, `audit`, and `all`
+under `--state`, capped by `--limit`), orphan lines, and conflict lines.
+`--scheme-check` is read-only: it prints `OK scheme` or one `FAIL scheme:`
+line per problem. `--scheme-assign --file` is the only write: it records
+assignments under `user_taxonomy` only and refuses under `openalex_topics`.
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --scheme [--state S] [--limit N]
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --scheme-assign --file payload.json
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --scheme-check
+```
+
+Derivation and store differ by scheme. Under `openalex_topics` the facet
+derives at read time from the stored `primary_topic` id against the declared
+boundary: in-boundary is `in`, a non-empty boundary with an out-of-boundary
+id is `out`, and a null or missing topic or an empty boundary is `unknown`,
+never `out`. Nothing is persisted, so a protocol boundary edit takes effect
+on the next read. Under `user_taxonomy` the facet comes from the live
+assignment store: `scheme/assignments.jsonl` holds append-only `assign`
+events, and every LLM prompt sits at `scheme/prompts/<sha256>.txt`, named by
+the SHA-256 of its exact bytes, with the hash carried on the event line.
+An empty `labels` list is an explicit `out`; no live line is `unknown`;
+same-tier live lines that disagree are `conflict`. A new line supersedes
+earlier lines for its paper, a live `human` line outranks every LLM line,
+and lines naming papers not in `papers/` list as orphans on both read-only
+verbs. Assignment never lands in `papers/*.json`, briefs, the graph,
+`candidates.json`, or `protocol.json`.
+
+The circularity account is printed verbatim on `--scheme`. Under a nonempty
+`openalex_topics` boundary it reads `scheme circularity: NOT_RUN boundary_pre_filters_openalex_pool; no corpus-wide purity claimed`, because
+the boundary already filtered the OpenAlex pool at search time. Under
+`user_taxonomy` it reads `scheme circularity: NOT_RUN user_taxonomy-no-boundary; labels are recorded judgments`.
 
 ## Limits
 

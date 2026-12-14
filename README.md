@@ -6,7 +6,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/licence-MIT-green" alt="Licence: MIT">
   <img src="https://img.shields.io/badge/version-1.4.0-green" alt="Version 1.4.0">
-  <img src="https://img.shields.io/badge/skills-3-blueviolet" alt="3 skills">
+  <img src="https://img.shields.io/badge/skills-4-blueviolet" alt="4 skills">
   <img src="https://img.shields.io/badge/tested%20with-ZCode-8A2BE2" alt="Tested with ZCode">
   <img src="https://img.shields.io/badge/tested%20with-Claude%20Code-8A2BE2" alt="Tested with Claude Code">
 </p>
@@ -81,11 +81,11 @@ Do this in order.
 4. Install for the host you detected.
     python install.py                  # ZCode → ~/.zcode/skills/lit-capture/
     python install.py --agent claude   # Claude Code → ~/.claude/skills/jgs/lit-capture/
-    python install.py --agent cursor   # from the project that should receive the rules; writes .cursor/rules/lit-capture.mdc, lit-protocol.mdc, and lit-screen.mdc
+    python install.py --agent cursor   # from the project that should receive the rules; writes .cursor/rules/lit-capture.mdc, lit-protocol.mdc, lit-screen.mdc, and lit-scheme.mdc
     --agent all installs user-global hosts only (zcode, claude, openclaw, copilot, codex, gemini). It does not install Cursor. Use it only if the user asked for every user-global host. Wrappers: install.sh, install.ps1. For Cursor, leave lit_fetch.py in this clone or in a native install. Do not copy it into .cursor/rules/.
 5. Verify by host. Do not apply the other host's check.
-    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (3 skills, matches SKILLS.md; lit-protocol and lit-screen carry SKILL.md only).
-    - Cursor: the repo contains .cursor/rules/lit-capture.mdc, lit-protocol.mdc, and lit-screen.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
+    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (4 skills, matches SKILLS.md; lit-protocol, lit-screen, and lit-scheme carry SKILL.md only).
+    - Cursor: the repo contains .cursor/rules/lit-capture.mdc, lit-protocol.mdc, lit-screen.mdc, and lit-scheme.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
 6. After each capture, drain the brief queue with --enrich-pending and write briefs through the script (--brief-write). See docs/skill-usage.md. Do not stop at capture.
 7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: "Capture this one: 10.1038/nature12373".
 
@@ -116,6 +116,18 @@ appends reviewed includes to `inbox.jsonl` for normal capture.
 `lit-screen` ships `SKILL.md` only and runs the shared `lit_fetch.py`
 verbs `--screen`, `--screen-decide`, and `--screen-promote`, all
 offline and with no network or LLM call.
+
+## Scheme
+
+`lit-scheme` skill assigns each captured paper a facet under the protocol's
+declared scheme. `--scheme` derives the facet read-only (boundary in/out/unknown
+from stored `primary_topic` under `openalex_topics`, or declared labels under
+`user_taxonomy`); `--scheme-assign --file` records `user_taxonomy` labels in
+`scheme/assignments.jsonl` with LLM prompts content-addressed under
+`scheme/prompts/<sha256>.txt`; `--scheme-check` validates the store and derivation
+read-only. Assignment is never stored in papers, briefs, graph, or
+`protocol.json`. The script prints `scheme circularity: NOT_RUN boundary_pre_filters_openalex_pool; no corpus-wide purity claimed` under a
+nonempty `openalex_topics` boundary, and no corpus-wide purity is ever claimed.
 
 ## Usage
 

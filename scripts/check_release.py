@@ -49,6 +49,7 @@ REQUIRED = [
     "skills/lit-capture/lit_fetch.py",
     "skills/lit-protocol/SKILL.md",
     "skills/lit-screen/SKILL.md",
+    "skills/lit-scheme/SKILL.md",
     "scripts/check_release.py",
     "scripts/configure_repo.sh",
     ".claude-plugin/marketplace.json",

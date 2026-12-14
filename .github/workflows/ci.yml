@@ -32,6 +32,8 @@ jobs:
           test -s .tmp-install-check/lit-protocol/SKILL.md
           test -s .tmp-install-check/lit-screen/SKILL.md
           test ! -f .tmp-install-check/lit-screen/lit_fetch.py
+          test -s .tmp-install-check/lit-scheme/SKILL.md
+          test ! -f .tmp-install-check/lit-scheme/lit_fetch.py
           python install.py --agent gemini --dest .tmp-install-check-gemini
           test -s .tmp-install-check-gemini/jgs-lit-capture/SKILL.md
           test -f .tmp-install-check-gemini/jgs-lit-capture/lit_fetch.py
@@ -45,11 +47,16 @@ jobs:
           test -s .tmp-install-check-gemini/jgs-lit-screen/GEMINI.md
           test -f .tmp-install-check-gemini/jgs-lit-screen/gemini-extension.json
           test ! -f .tmp-install-check-gemini/jgs-lit-screen/lit_fetch.py
+          test -s .tmp-install-check-gemini/jgs-lit-scheme/SKILL.md
+          test -s .tmp-install-check-gemini/jgs-lit-scheme/GEMINI.md
+          test -f .tmp-install-check-gemini/jgs-lit-scheme/gemini-extension.json
+          test ! -f .tmp-install-check-gemini/jgs-lit-scheme/lit_fetch.py
           python install.py --agent cursor --dest .tmp-install-check-cursor
           test -s .tmp-install-check-cursor/lit-capture.mdc
           grep -q "alwaysApply: false" .tmp-install-check-cursor/lit-capture.mdc
           test -s .tmp-install-check-cursor/lit-protocol.mdc
           test -s .tmp-install-check-cursor/lit-screen.mdc
+          test -s .tmp-install-check-cursor/lit-scheme.mdc
 
   windows-test:
     runs-on: windows-latest
@@ -70,3 +77,5 @@ jobs:
           if (Test-Path .tmp-install-check-ps1/lit-protocol/lit_fetch.py) { throw 'lit_fetch.py must not sit beside lit-protocol' }
           if (-not (Test-Path .tmp-install-check-ps1/lit-screen/SKILL.md)) { throw 'lit-screen SKILL.md missing' }
           if (Test-Path .tmp-install-check-ps1/lit-screen/lit_fetch.py) { throw 'lit_fetch.py must not sit beside lit-screen' }
+          if (-not (Test-Path .tmp-install-check-ps1/lit-scheme/SKILL.md)) { throw 'lit-scheme SKILL.md missing' }
+          if (Test-Path .tmp-install-check-ps1/lit-scheme/lit_fetch.py) { throw 'lit_fetch.py must not sit beside lit-scheme' }

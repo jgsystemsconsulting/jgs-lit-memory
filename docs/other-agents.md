@@ -10,7 +10,7 @@ unchanged). Others need a format transform.
 `install.py` handles both. Default agent is **zcode** (flat
 `~/.zcode/skills/<skill>/`). That default is the binding delivery form for
 this pack: `lit_fetch.py` ships inside the lit-capture skill folder (the
-lit-protocol and lit-screen skills ship `SKILL.md` only and run
+lit-protocol, lit-screen, and lit-scheme skills ship `SKILL.md` only and run
 that shared script), so
 the flat ZCode path (`~/.zcode/skills/lit-capture/lit_fetch.py`) is the
 one quoted in
@@ -46,7 +46,7 @@ the repo you want rules in.
 ## Native vs transform
 
 Native agents get the whole skill folder: lit-capture ships `SKILL.md`
-plus `lit_fetch.py`, while lit-protocol and lit-screen ship `SKILL.md` only and use
+plus `lit_fetch.py`, while lit-protocol, lit-screen, and lit-scheme ship `SKILL.md` only and use
 the shared lit-capture script. Transform agents (Cursor) get `SKILL.md`
 inlined into one `.mdc` rule per skill; the script is not transformed, so
 Cursor installs reference the
