@@ -294,7 +294,7 @@ LLM call. `--scheme` is read-only: it prints the scheme id, the basis,
 boundary, by-source, facets, and circularity lines, then the chosen queue
 block (default `unknown`, plus `in`, `out`, `conflict`, `audit`, and `all`
 under `--state`, capped by `--limit`), orphan lines, and conflict lines.
-`--scheme-check` is read-only: it prints `OK scheme` or one `FAIL scheme:`
+`--scheme-check` is read-only: it prints `scheme check: OK` or one `FAIL scheme:`
 line per problem. `--scheme-assign --file` is the only write: it records
 assignments under `user_taxonomy` only and refuses under `openalex_topics`.
 

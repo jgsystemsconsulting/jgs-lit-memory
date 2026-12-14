@@ -5157,267 +5157,267 @@ SCHEME_ASSIGNMENT_KEYS = ("paper_id", "labels", "reason")
 
 
 def _scheme_declared_labels(protocol):
-   scheme = (protocol.get("scheme") or {})
-   out = []
-   for label in scheme.get("labels") or []:
-       if isinstance(label, str) and label.strip():
-           out.append(label.strip())
-   return out
+    scheme = (protocol.get("scheme") or {})
+    out = []
+    for label in scheme.get("labels") or []:
+        if isinstance(label, str) and label.strip():
+            out.append(label.strip())
+    return out
 
 
 def _scheme_label_map(protocol):
-   """fold(stripped) -> declared label (stripped); first declared wins."""
-   mapping = {}
-   for label in _scheme_declared_labels(protocol):
-       mapping.setdefault(fold(label), label)
-   return mapping
+    """fold(stripped) -> declared label (stripped); first declared wins."""
+    mapping = {}
+    for label in _scheme_declared_labels(protocol):
+        mapping.setdefault(fold(label), label)
+    return mapping
 
 
 def _scheme_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes,
                         declared):
-   """First problem of one assignments.jsonl line, or None when valid."""
-   if not isinstance(obj, dict):
-       return "not a JSON object"
-   if set(obj) != set(SCHEME_EVENT_KEYS):
-       return "keys do not match the assign event"
-   if not _protocol_int(obj["schema_version"]) or obj["schema_version"] != 1:
-       return "schema_version must be 1"
-   seq = obj["seq"]
-   if not _protocol_int(seq):
-       return "seq must be an integer greater than {0}".format(prev_seq)
-   if prev_seq == 0 and seq != 1:
-       return "first seq must be 1"
-   if seq <= prev_seq:
-       return "seq must be an integer greater than {0}".format(prev_seq)
-   if obj.get("event") != "assign":
-       return "event must be assign"
-   if (not isinstance(obj["paper_id"], str)
-           or not PAPER_ID_RE.match(obj["paper_id"])):
-       return "paper_id must match paper id (W<digits> or LOCAL-<token>)"
-   labels = obj["labels"]
-   if (not isinstance(labels, list)
-           or not all(isinstance(x, str) for x in labels)
-           or labels != sorted(labels)
-           or len(labels) != len(set(labels))
-           or any(x not in declared for x in labels)):
-       return "labels must be a sorted deduplicated subset of declared labels"
-   if not isinstance(obj["reason"], str) or not obj["reason"].strip():
-       return "reason must be a non-empty string"
-   if obj["decider"] not in SCREEN_DECIDERS:
-       return "decider must be human or llm"
-   if obj["decider"] == "human":
-       if obj["model"] is not None or obj["prompt_sha256"] is not None:
-           return "human line needs null model and prompt_sha256"
-   else:
-       if not isinstance(obj["model"], str) or not obj["model"].strip():
-           return "llm line needs a non-empty model"
-       sha = obj["prompt_sha256"]
-       if not isinstance(sha, str) or not SHA256_RE.match(sha):
-           return "prompt_sha256 must be 64 lowercase hex"
-       if sha not in hashes:
-           try:
-               path = confined_path(lit_dir, *SCHEME_PROMPTS_SUBDIR,
+    """First problem of one assignments.jsonl line, or None when valid."""
+    if not isinstance(obj, dict):
+        return "not a JSON object"
+    if set(obj) != set(SCHEME_EVENT_KEYS):
+        return "keys do not match the assign event"
+    if not _protocol_int(obj["schema_version"]) or obj["schema_version"] != 1:
+        return "schema_version must be 1"
+    seq = obj["seq"]
+    if not _protocol_int(seq):
+        return "seq must be an integer greater than {0}".format(prev_seq)
+    if prev_seq == 0 and seq != 1:
+        return "first seq must be 1"
+    if seq <= prev_seq:
+        return "seq must be an integer greater than {0}".format(prev_seq)
+    if obj.get("event") != "assign":
+        return "event must be assign"
+    if (not isinstance(obj["paper_id"], str)
+            or not PAPER_ID_RE.match(obj["paper_id"])):
+        return "paper_id must match paper id (W<digits> or LOCAL-<token>)"
+    labels = obj["labels"]
+    if (not isinstance(labels, list)
+            or not all(isinstance(x, str) for x in labels)
+            or labels != sorted(labels)
+            or len(labels) != len(set(labels))
+            or any(x not in declared for x in labels)):
+        return "labels must be a sorted deduplicated subset of declared labels"
+    if not isinstance(obj["reason"], str) or not obj["reason"].strip():
+        return "reason must be a non-empty string"
+    if obj["decider"] not in SCREEN_DECIDERS:
+        return "decider must be human or llm"
+    if obj["decider"] == "human":
+        if obj["model"] is not None or obj["prompt_sha256"] is not None:
+            return "human line needs null model and prompt_sha256"
+    else:
+        if not isinstance(obj["model"], str) or not obj["model"].strip():
+            return "llm line needs a non-empty model"
+        sha = obj["prompt_sha256"]
+        if not isinstance(sha, str) or not SHA256_RE.match(sha):
+            return "prompt_sha256 must be 64 lowercase hex"
+        if sha not in hashes:
+            try:
+                path = confined_path(lit_dir, *SCHEME_PROMPTS_SUBDIR,
                                     sha + ".txt")
-           except ValueError:
-               hashes[sha] = "prompt file missing: " + sha
-               path = None
-           try:
-               data = path.read_bytes() if path is not None else b""
-           except OSError:
-               hashes[sha] = "prompt file missing: " + sha
-           else:
-               if path is not None:
-                   if hashlib.sha256(data).hexdigest() != sha:
-                       hashes[sha] = "prompt file hash mismatch: " + sha
-                   else:
-                       hashes[sha] = None
-       if hashes[sha]:
-           return hashes[sha]
-   sup = obj["supersedes"]
-   if not isinstance(sup, list) or len(sup) != len(set(
-           s for s in sup if _protocol_int(s))) or not all(
-           _protocol_int(s) and s in seen_seqs for s in sup):
-       return "supersedes must list earlier seq numbers"
-   return None
+            except ValueError:
+                hashes[sha] = "prompt file missing: " + sha
+                path = None
+            try:
+                data = path.read_bytes() if path is not None else b""
+            except OSError:
+                hashes[sha] = "prompt file missing: " + sha
+            else:
+                if path is not None:
+                    if hashlib.sha256(data).hexdigest() != sha:
+                        hashes[sha] = "prompt file hash mismatch: " + sha
+                    else:
+                        hashes[sha] = None
+        if hashes[sha]:
+            return hashes[sha]
+    sup = obj["supersedes"]
+    if not isinstance(sup, list) or len(sup) != len(set(
+            s for s in sup if _protocol_int(s))) or not all(
+            _protocol_int(s) and s in seen_seqs for s in sup):
+        return "supersedes must list earlier seq numbers"
+    return None
 
 
 def _scheme_load_log(lit_dir, declared):
-   """Read and validate scheme/assignments.jsonl.
+    """Read and validate scheme/assignments.jsonl.
 
-   Returns (lines, problems) in the `_screen_load_log` shape; declared is
-   the set of declared label strings for the subset check.
-   """
-   path = confined_path(lit_dir, *SCHEME_LOG_PATH)
-   if not path.exists():
-       return [], []
-   try:
-       text = path.read_text(encoding="utf-8")
-   except (OSError, UnicodeDecodeError) as exc:
-       return [], ["line 1: cannot read {0}: {1}".format(path, exc)]
-   lines, problems, prev, seen, hashes = [], [], 0, set(), {}
-   by_seq = {}
-   for n, raw in enumerate(text.splitlines(), 1):
-       if not raw.strip():
-           continue
-       try:
-           obj = json.loads(raw)
-       except ValueError:
-           obj = None
-       problem = _scheme_line_problem(obj, prev, seen, lit_dir, hashes,
+    Returns (lines, problems) in the `_screen_load_log` shape; declared is
+    the set of declared label strings for the subset check.
+    """
+    path = confined_path(lit_dir, *SCHEME_LOG_PATH)
+    if not path.exists():
+        return [], []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], ["line 1: cannot read {0}: {1}".format(path, exc)]
+    lines, problems, prev, seen, hashes = [], [], 0, set(), {}
+    by_seq = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        problem = _scheme_line_problem(obj, prev, seen, lit_dir, hashes,
                                       declared)
-       if problem:
-           problems.append("line {0}: {1}".format(n, problem))
-           continue
-       bad_sup = [old for old in obj["supersedes"]
+        if problem:
+            problems.append("line {0}: {1}".format(n, problem))
+            continue
+        bad_sup = [old for old in obj["supersedes"]
                   if by_seq[old]["paper_id"] != obj["paper_id"]]
-       if bad_sup:
-           problems.append("line {0}: supersedes names a different "
-                           "paper".format(n))
-           continue
-       prev = obj["seq"]
-       seen.add(prev)
-       by_seq[prev] = obj
-       lines.append(obj)
-   return lines, problems
+        if bad_sup:
+            problems.append("line {0}: supersedes names a different "
+                            "paper".format(n))
+            continue
+        prev = obj["seq"]
+        seen.add(prev)
+        by_seq[prev] = obj
+        lines.append(obj)
+    return lines, problems
 
 
 def _scheme_log_append(lit_dir, events):
-   """Append assign lines: read, append, atomic_write (search log idiom)."""
-   path = confined_path(lit_dir, *SCHEME_LOG_PATH)
-   lines = []
-   if path.exists():
-       with open(path, encoding="utf-8") as fh:
-           lines = fh.read().splitlines()
-   lines.extend(json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+    """Append assign lines: read, append, atomic_write (search log idiom)."""
+    path = confined_path(lit_dir, *SCHEME_LOG_PATH)
+    lines = []
+    if path.exists():
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    lines.extend(json.dumps(e, ensure_ascii=False, separators=(",", ":"))
                 for e in events)
-   atomic_write(path, "\n".join(lines) + "\n")
+    atomic_write(path, "\n".join(lines) + "\n")
 
 
 def _scheme_papers(lit_dir):
-   """Stored-id -> record map over papers/*.json, first sorted glob wins."""
-   paper_map = {}
-   folder = Path(lit_dir) / "papers"
-   if folder.is_dir():
-       for path in sorted(folder.glob("*.json")):
-           paper = _read_paper_json(path)
-           if paper is not None and isinstance(
-                   paper.get("id"), str) and paper["id"]:
-               paper_map.setdefault(paper["id"], paper)
-   return paper_map
+    """Stored-id -> record map over papers/*.json, first sorted glob wins."""
+    paper_map = {}
+    folder = Path(lit_dir) / "papers"
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.json")):
+            paper = _read_paper_json(path)
+            if paper is not None and isinstance(
+                    paper.get("id"), str) and paper["id"]:
+                paper_map.setdefault(paper["id"], paper)
+    return paper_map
 
 
 def _scheme_preconditions(lit_dir):
-   """Shared scheme preconditions in spec order.
+    """Shared scheme preconditions in spec order.
 
-   Returns (protocol, paper_map, log), or None after printing FAIL lines.
-   """
-   protocol, problems = load_protocol(lit_dir)
-   if problems:
-       for problem in problems:
-           print("FAIL protocol: {0}".format(problem))
-       return None
-   paper_map = _scheme_papers(lit_dir)
-   if not paper_map:
-       print("FAIL scheme: no papers under {0}/papers; run --inbox or a "
+    Returns (protocol, paper_map, log), or None after printing FAIL lines.
+    """
+    protocol, problems = load_protocol(lit_dir)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return None
+    paper_map = _scheme_papers(lit_dir)
+    if not paper_map:
+        print("FAIL scheme: no papers under {0}/papers; run --inbox or a "
              "capture verb".format(lit_dir))
-       return None
-   declared = set(_scheme_declared_labels(protocol))
-   log, problems = _scheme_load_log(lit_dir, declared)
-   if problems:
-       for problem in problems:
-           print("FAIL scheme: {0}".format(problem))
-       return None
-   return protocol, paper_map, log
+        return None
+    declared = set(_scheme_declared_labels(protocol))
+    log, problems = _scheme_load_log(lit_dir, declared)
+    if problems:
+        for problem in problems:
+            print("FAIL scheme: {0}".format(problem))
+        return None
+    return protocol, paper_map, log
 
 
 def _scheme_live_lines(lines, superseded):
-   return [l for l in lines if l["seq"] not in superseded]
+    return [l for l in lines if l["seq"] not in superseded]
 
 
 def _scheme_effective(lines, superseded):
-   """(facet, detail, tier_lines) for one paper's assign lines."""
-   live = _scheme_live_lines(lines, superseded)
-   if not live:
-       return None
-   human = [l for l in live if l["decider"] == "human"]
-   tier_lines = human or live
-   label_sets = set(tuple(l["labels"]) for l in tier_lines)
-   if len(label_sets) != 1:
-       return "conflict", {}, tier_lines
-   chosen = tier_lines[-1]
-   facet = "in" if chosen["labels"] else "out"
-   detail = {"labels": list(chosen["labels"]),
+    """(facet, detail, tier_lines) for one paper's assign lines."""
+    live = _scheme_live_lines(lines, superseded)
+    if not live:
+        return None
+    human = [l for l in live if l["decider"] == "human"]
+    tier_lines = human or live
+    label_sets = set(tuple(l["labels"]) for l in tier_lines)
+    if len(label_sets) != 1:
+        return "conflict", {}, tier_lines
+    chosen = tier_lines[-1]
+    facet = "in" if chosen["labels"] else "out"
+    detail = {"labels": list(chosen["labels"]),
              "decider": chosen["decider"], "reason": chosen["reason"]}
-   return facet, detail, tier_lines
+    return facet, detail, tier_lines
 
 
 def _scheme_audit_pending(by_paper, superseded):
-   pending = []
-   for paper_id, lines in by_paper.items():
-       live = _scheme_live_lines(lines, superseded)
-       llm = [l for l in live if l["decider"] == "llm"]
-       if not llm:
-           continue
-       first_llm = min(l["seq"] for l in llm)
-       if not any(l["decider"] == "human" and l["seq"] > first_llm
+    pending = []
+    for paper_id, lines in by_paper.items():
+        live = _scheme_live_lines(lines, superseded)
+        llm = [l for l in live if l["decider"] == "llm"]
+        if not llm:
+            continue
+        first_llm = min(l["seq"] for l in llm)
+        if not any(l["decider"] == "human" and l["seq"] > first_llm
                   for l in live):
-           pending.append(paper_id)
-   return sorted(pending, key=lambda p: hashlib.sha256(
-       p.encode("utf-8")).hexdigest())
+            pending.append(paper_id)
+    return sorted(pending, key=lambda p: hashlib.sha256(
+        p.encode("utf-8")).hexdigest())
 
 
 def _scheme_view(protocol, papers, log):
-   """Derive facet per paper plus orphans, conflicts, audit pending.
+    """Derive facet per paper plus orphans, conflicts, audit pending.
 
-   papers is a list of records (stored fields). One pure function of
-   (protocol scheme, paper, log view) shared by all three verbs.
-   """
-   scheme = protocol.get("scheme") or {}
-   superseded = set()
-   by_paper = {}
-   for line in log:
-       superseded.update(line["supersedes"])
-       by_paper.setdefault(line["paper_id"], []).append(line)
-   facets = {}
-   if scheme.get("id") == "user_taxonomy":
-       for paper in papers:
-           pid = paper["id"]
-           eff = _scheme_effective(by_paper.get(pid, []), superseded)
-           if eff is None:
-               facets[pid] = ("unknown", {"labels": None,
+    papers is a list of records (stored fields). One pure function of
+    (protocol scheme, paper, log view) shared by all three verbs.
+    """
+    scheme = protocol.get("scheme") or {}
+    superseded = set()
+    by_paper = {}
+    for line in log:
+        superseded.update(line["supersedes"])
+        by_paper.setdefault(line["paper_id"], []).append(line)
+    facets = {}
+    if scheme.get("id") == "user_taxonomy":
+        for paper in papers:
+            pid = paper["id"]
+            eff = _scheme_effective(by_paper.get(pid, []), superseded)
+            if eff is None:
+                facets[pid] = ("unknown", {"labels": None,
                                           "decider": None,
                                           "reason": None})
-           else:
-               facets[pid] = (eff[0], eff[1])
-       known = set(paper["id"] for paper in papers)
-       orphans = [l for l in log if l["paper_id"] not in known]
-       pending = _scheme_audit_pending(
-           {pid: ls for pid, ls in by_paper.items() if pid in known},
-           superseded)
-   else:
-       boundary = set(scheme.get("boundary") or [])
-       for paper in papers:
-           pid = paper["id"]
-           topic = paper.get("primary_topic")
-           tid = topic.get("id") if isinstance(topic, dict) else None
-           name = topic.get("display_name") if isinstance(
-               topic, dict) else None
-           detail = {"topic": tid if isinstance(tid, str) else None,
+            else:
+                facets[pid] = (eff[0], eff[1])
+        known = set(paper["id"] for paper in papers)
+        orphans = [l for l in log if l["paper_id"] not in known]
+        pending = _scheme_audit_pending(
+            {pid: ls for pid, ls in by_paper.items() if pid in known},
+            superseded)
+    else:
+        boundary = set(scheme.get("boundary") or [])
+        for paper in papers:
+            pid = paper["id"]
+            topic = paper.get("primary_topic")
+            tid = topic.get("id") if isinstance(topic, dict) else None
+            name = topic.get("display_name") if isinstance(
+                topic, dict) else None
+            detail = {"topic": tid if isinstance(tid, str) else None,
                      "name": name if isinstance(name, str) else None,
                      "source": paper.get("source")}
-           if not boundary or detail["topic"] is None:
-               facets[pid] = ("unknown", detail)
-           elif detail["topic"] in boundary:
-               facets[pid] = ("in", detail)
-           else:
-               facets[pid] = ("out", detail)
-       orphans = list(log)
-       pending = []
-   conflicts = sorted(pid for pid, v in facets.items()
-                       if v[0] == "conflict")
-   return {"facets": facets, "orphans": orphans, "conflicts": conflicts,
-           "superseded": superseded, "audit_pending": pending,
-           "by_paper": by_paper}
+            if not boundary or detail["topic"] is None:
+                facets[pid] = ("unknown", detail)
+            elif detail["topic"] in boundary:
+                facets[pid] = ("in", detail)
+            else:
+                facets[pid] = ("out", detail)
+        orphans = list(log)
+        pending = []
+    conflicts = sorted(pid for pid, v in facets.items()
+                        if v[0] == "conflict")
+    return {"facets": facets, "orphans": orphans, "conflicts": conflicts,
+            "superseded": superseded, "audit_pending": pending,
+            "by_paper": by_paper}
 
 
 def _scheme_source_token(paper):
