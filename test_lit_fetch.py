@@ -6784,7 +6784,7 @@ def test_f3_dispatch_shapes():
         lit = pathlib.Path(tmp) / ".lit"
         cases = [
             (["--candidates", "--state", "rule"],
-             "error: --state needs --screen"),
+             "error: --state needs --screen or --scheme"),
             (["--screen", "--limit", "0"],
              "error: --limit for --screen must be in range 1-1000"),
             (["--screen", "--limit", "1001"],
@@ -6796,9 +6796,9 @@ def test_f3_dispatch_shapes():
             (["--screen-decide", "--file", "p.json", "--dry-run"],
              "error: --dry-run needs --harvest, --search, or --screen-promote"),
             (["--screen-promote", "--limit", "5"],
-             "error: --limit needs --harvest, --search, or --screen"),
+             "error: --limit needs --harvest, --search, --screen, or --scheme"),
             (["--screen-decide", "--file", "p.json", "--limit", "5"],
-             "error: --limit needs --harvest, --search, or --screen"),
+             "error: --limit needs --harvest, --search, --screen, or --scheme"),
             (["--screen", "--out", "x.json"],
              "error: --out/--per-anchor-cap need --harvest"),
             (["--screen-promote", "--per-anchor-cap", "5"],
@@ -6836,6 +6836,82 @@ def test_f3_dispatch_shapes():
         for flag in ("--screen", "--screen-decide", "--screen-promote",
                      "--state"):
             assert flag in help_text
+
+
+def test_f4_dispatch_shapes():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        cases = [
+            (["--candidates", "--state", "rule"],
+             "error: --state needs --screen or --scheme"),
+            (["--scheme", "--limit", "0"],
+             "error: --limit for --scheme must be in range 1-1000"),
+            (["--scheme", "--limit", "1001"],
+             "error: --limit for --scheme must be in range 1-1000"),
+            (["--scheme-assign"],
+             "error: --scheme-assign needs --file <payload.json>"),
+            (["--scheme", "--dry-run"],
+             "error: --dry-run needs --harvest, --search, or --screen-promote"),
+            (["--scheme-assign", "--file", "p.json", "--dry-run"],
+             "error: --dry-run needs --harvest, --search, or --screen-promote"),
+            (["--scheme-check", "--limit", "5"],
+             "error: --limit needs --harvest, --search, --screen, or --scheme"),
+            (["--scheme-assign", "--file", "p.json", "--limit", "5"],
+             "error: --limit needs --harvest, --search, --screen, or --scheme"),
+            (["--scheme", "--out", "x.json"],
+             "error: --out/--per-anchor-cap need --harvest"),
+            (["--scheme-check", "--source", "crossref"],
+             "error: --source needs --search"),
+            (["--scheme", "--screen"], "error: give exactly one of "),
+            (["--scheme", "--state", "bogus"], ""),
+        ]
+        for argv, want in cases:
+            before = _f2_tree_bytes(pathlib.Path(tmp))
+            rc, out, err = _f3_main(argv + ["--dir", str(lit)])
+            assert rc == 2, (argv, rc, err)
+            assert err.startswith(want) or (want == "" and "error:" in err), (
+                argv, err)
+            assert out == "" and _f2_tree_bytes(pathlib.Path(tmp)) == before
+        err = _f3_main(["--scheme", "--scheme-check",
+                        "--dir", str(lit)])[2]
+        assert "--scheme/--scheme-assign/--scheme-check" in err
+        # Corr-2 (merged --state choices): "in" is a scheme facet word, not
+        # a screen state. argparse accepts it via the merged choices, the
+        # screen state guard passes, and verb_screen lists zero queue lines
+        # for state "in" and exits 0. Assert that behavior, not exit-2.
+        _f3_build(lit, {"openalex": [_f3_cand("K1")]})
+        rc, out, err = _f3_main(["--screen", "--state", "in",
+                                 "--dir", str(lit)])
+        assert rc == 0, (rc, out, err)
+        assert not [line for line in out.splitlines()
+                    if line.startswith("queue ")], out
+        help_text = lit_fetch.build_parser().format_help()
+        for flag in ("--scheme", "--scheme-assign", "--scheme-check"):
+            assert flag in help_text
+
+
+def test_f4_main_end_to_end():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial"]))
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        payload = pathlib.Path(tmp) / "payload.json"
+        payload.write_text(json.dumps(_f4_payload(assignments=[
+            {"paper_id": "W1", "labels": ["Field trial"],
+             "reason": "field trial"}])), encoding="utf-8")
+        rc, out, err = _f3_main(["--scheme-assign", "--file", str(payload),
+                                 "--dir", str(lit)])
+        assert rc == 0 and "scheme assign: recorded=1" in out, (rc, out, err)
+        assert "written=" not in out
+        rc, out, err = _f3_main(["--scheme", "--state", "in",
+                                 "--dir", str(lit)])
+        assert rc == 0 and "assign W1 facet=in" in out, (rc, out, err)
+        rc, out, err = _f3_main(["--scheme-check", "--dir", str(lit)])
+        assert rc == 0 and "scheme check: OK" in out, (rc, out, err)
+        rc, out, err = _f3_main(["--scheme", "--dir", str(lit)])
+        assert rc == 0 and out.splitlines()[0] == "scheme: user_taxonomy", (
+            rc, out, err)
 
 
 # ---------------------------------------------------------------------------
@@ -7535,6 +7611,8 @@ CHECKS = [
     test_f3_main_end_to_end,
     test_f3_main_failures_exit_1,
     test_f3_dispatch_shapes,
+    test_f4_dispatch_shapes,
+    test_f4_main_end_to_end,
     test_f4_store_load_problems,
     test_f4_derive_openalex_facets,
     test_f4_derive_user_taxonomy_effective,

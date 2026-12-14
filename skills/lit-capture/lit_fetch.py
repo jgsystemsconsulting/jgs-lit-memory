@@ -5707,7 +5707,8 @@ VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "ch
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
               "init_protocol", "protocol_check", "search", "candidates",
-              "screen", "screen_decide", "screen_promote")
+              "screen", "screen_decide", "screen_promote",
+              "scheme", "scheme_assign", "scheme_check")
 
 
 def build_parser():
@@ -5736,12 +5737,21 @@ def build_parser():
                    help="record screening decisions from the --file payload")
     p.add_argument("--screen-promote", action="store_true",
                    help="append reviewed includes to inbox.jsonl; --dry-run previews")
-    p.add_argument("--state", choices=SCREEN_LIST_STATES, default=None,
-                   help="with --screen: queue block to list (default unseen)")
+    p.add_argument("--scheme", action="store_true",
+                   help="scheme assignment queue and counts (read-only); "
+                        "--state and --limit")
+    p.add_argument("--scheme-assign", action="store_true",
+                   help="record user-taxonomy labels --file payload")
+    p.add_argument("--scheme-check", action="store_true",
+                   help="validate scheme store and derivation (read-only)")
+    p.add_argument("--state", choices=tuple(dict.fromkeys(
+        SCREEN_LIST_STATES + SCHEME_LIST_STATES)), default=None,
+        help="with --screen (default unseen) or --scheme (default unknown): "
+             "block list")
     p.add_argument("--source", action="append", metavar="ID", default=None,
                    help="with --search: run only this source id (repeatable)")
     p.add_argument("--limit", type=int, default=None,
-                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000); with --screen: max lines per listed block (default 50, range 1-1000)")
+                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000); with --screen: max lines per listed block (default 50, range 1-1000); --scheme: max lines per listed block (default 50, range 1-1000)")
     p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
                    help="with --harvest: max citing works read per anchor (default 100)")
     p.add_argument("--inbox", action="store_true", help="triage .lit/inbox.jsonl")
@@ -5770,7 +5780,8 @@ def build_parser():
                    help="validate the existing review protocol")
     p.add_argument("--id", help="W-id target of --brief-write/--brief-restub")
     p.add_argument("--file", help="payload JSON path for --brief-write, "
-                                  "--init-protocol, and --screen-decide")
+                                  "--init-protocol, --screen-decide, "
+                                  "and --scheme-assign")
     p.add_argument("--human", action="store_true",
                    help="--brief-write also replaces the human block from the payload")
     p.add_argument("--dir", default=".lit", help="corpus root (default .lit)")
@@ -5793,7 +5804,8 @@ def pick_verb(args):
     if len(names) != 1:
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
               "--ids/--harvest/--search/--candidates/--screen/--screen-decide/"
-              "--screen-promote/--inbox/--status/--check/--enrich-pending/"
+              "--screen-promote/--scheme/--scheme-assign/--scheme-check/"
+              "--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
               "--audit/--merge/--init-protocol/--protocol-check",
               file=sys.stderr)
@@ -5802,8 +5814,8 @@ def pick_verb(args):
 
 
 def validate_verb(args, verb):
-    if args.state is not None and verb != "screen":
-        print("error: --state needs --screen", file=sys.stderr)
+    if args.state is not None and verb not in ("screen", "scheme"):
+        print("error: --state needs --screen or --scheme", file=sys.stderr)
         sys.exit(2)
     if verb == "doi":
         d = bare_doi(args.doi)
@@ -5859,7 +5871,8 @@ def validate_verb(args, verb):
         if args.source:
             print("error: --source needs --search", file=sys.stderr)
             sys.exit(2)
-    elif verb in ("screen", "screen_decide", "screen_promote"):
+    elif verb in ("screen", "screen_decide", "screen_promote",
+                  "scheme", "scheme_assign", "scheme_check"):
         if args.out is not None or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP:
             print("error: --out/--per-anchor-cap need --harvest",
                   file=sys.stderr)
@@ -5876,12 +5889,21 @@ def validate_verb(args, verb):
                 print("error: --limit for --screen must be in range 1-1000",
                       file=sys.stderr)
                 sys.exit(2)
+        elif verb == "scheme":
+            if args.limit is not None and not 1 <= args.limit <= SCHEME_MAX_LIMIT:
+                print("error: --limit for --scheme must be in range 1-1000",
+                      file=sys.stderr)
+                sys.exit(2)
         elif args.limit is not None:
-            print("error: --limit needs --harvest, --search, or --screen",
-                  file=sys.stderr)
+            print("error: --limit needs --harvest, --search, --screen, "
+                  "or --scheme", file=sys.stderr)
             sys.exit(2)
         if verb == "screen_decide" and not args.file:
             print("error: --screen-decide needs --file <payload.json>",
+                  file=sys.stderr)
+            sys.exit(2)
+        if verb == "scheme_assign" and not args.file:
+            print("error: --scheme-assign needs --file <payload.json>",
                   file=sys.stderr)
             sys.exit(2)
     elif verb == "candidates":
@@ -5969,6 +5991,13 @@ def main(argv=None):
             return verb_screen_decide(lit_dir, args.file)
         elif verb == "screen_promote":
             return verb_screen_promote(lit_dir, args.dry_run)
+        elif verb == "scheme":
+            return verb_scheme(lit_dir, args.state or "unknown",
+                               args.limit or SCHEME_DEFAULT_LIMIT)
+        elif verb == "scheme_assign":
+            return verb_scheme_assign(lit_dir, args.file)
+        elif verb == "scheme_check":
+            return verb_scheme_check(lit_dir)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":
