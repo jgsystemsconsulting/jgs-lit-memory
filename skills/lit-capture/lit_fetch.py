@@ -8,6 +8,7 @@ See README.md and skills/lit-capture/SKILL.md.
 
 import argparse
 import datetime
+import hashlib
 import html
 import http.client
 import json
@@ -4428,6 +4429,298 @@ def verb_candidates(lit_dir, out_path):
               licence_signals["oa_no_licence"], licence_signals["none"]))
     print("wrote {0}".format(pool_path))
     return exit_code
+
+
+# ---------------------------------------------------------------------------
+# screening queue: --screen, --screen-decide, --screen-promote (F3)
+# ---------------------------------------------------------------------------
+SCREEN_STATES = ("include", "exclude", "ambiguous")
+SCREEN_DECIDERS = ("human", "llm")
+SCREEN_COUNT_STATES = ("unseen", "rule", "include", "exclude", "ambiguous",
+                       "conflict")
+SCREEN_LIST_STATES = SCREEN_COUNT_STATES + ("audit", "all")
+SCREEN_DEFAULT_LIMIT = 50
+SCREEN_MAX_LIMIT = 1000
+SCREEN_BASE_KEYS = ("schema_version", "seq", "event", "at", "key", "ids",
+                    "members", "title", "year")
+SCREEN_EVENT_KEYS = {
+    "decide": SCREEN_BASE_KEYS + ("state", "reason", "decider", "model",
+                                  "prompt_sha256", "supersedes"),
+    "promote": SCREEN_BASE_KEYS + ("ref", "entry_key", "via"),
+}
+SCREEN_PAYLOAD_KEYS = ("decider", "model", "prompt", "decisions")
+SCREEN_DECISION_KEYS = ("key", "state", "reason")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+
+
+def atomic_write_bytes(path, data):
+    """Byte-exact sibling of atomic_write (no newline translation).
+
+    Used where bytes must survive unchanged: prompt files are named by the
+    SHA-256 of their bytes, and promotion preserves inbox bytes.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    if tmp.is_symlink():
+        tmp.unlink()
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _screen_line_problem(obj, prev_seq, seen_seqs, lit_dir, hashes):
+    """First problem of one decisions.jsonl line, or None when valid."""
+    if not isinstance(obj, dict):
+        return "not a JSON object"
+    event = obj.get("event")
+    if event not in SCREEN_EVENT_KEYS:
+        return "event must be decide or promote"
+    if set(obj) != set(SCREEN_EVENT_KEYS[event]):
+        return "keys do not match the {0} event".format(event)
+    if not _protocol_int(obj["schema_version"]) or obj["schema_version"] != 1:
+        return "schema_version must be 1"
+    seq = obj["seq"]
+    if not _protocol_int(seq) or seq <= prev_seq:
+        return "seq must be an integer greater than {0}".format(prev_seq)
+    if (not isinstance(obj["key"], str) or not obj["key"]
+            or not isinstance(obj["ids"], dict)
+            or not isinstance(obj["members"], list)):
+        return "snapshot key, ids, or members malformed"
+    if event == "promote":
+        if obj["via"] not in ("queued", "already_queued"):
+            return "via must be queued or already_queued"
+        if not all(isinstance(obj[f], str) and obj[f]
+                   for f in ("ref", "entry_key")):
+            return "ref and entry_key must be non-empty strings"
+        return None
+    if obj["state"] not in SCREEN_STATES:
+        return "state must be include, exclude, or ambiguous"
+    if not isinstance(obj["reason"], str) or not obj["reason"].strip():
+        return "reason must be a non-empty string"
+    if obj["decider"] not in SCREEN_DECIDERS:
+        return "decider must be human or llm"
+    if obj["decider"] == "human":
+        if obj["model"] is not None or obj["prompt_sha256"] is not None:
+            return "human line needs null model and prompt_sha256"
+    else:
+        if not isinstance(obj["model"], str) or not obj["model"].strip():
+            return "llm line needs a non-empty model"
+        sha = obj["prompt_sha256"]
+        if not isinstance(sha, str) or not SHA256_RE.match(sha):
+            return "prompt_sha256 must be 64 lowercase hex"
+        if sha not in hashes:
+            path = confined_path(lit_dir, "screen", "prompts", sha + ".txt")
+            if not path.is_file():
+                hashes[sha] = "prompt file missing: " + sha
+            elif hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+                hashes[sha] = "prompt file hash mismatch: " + sha
+            else:
+                hashes[sha] = None
+        if hashes[sha]:
+            return hashes[sha]
+    sup = obj["supersedes"]
+    if not isinstance(sup, list) or not all(
+            _protocol_int(s) and s in seen_seqs for s in sup):
+        return "supersedes must list earlier seq numbers"
+    return None
+
+
+def _screen_load_log(lit_dir):
+    """Read and validate screen/decisions.jsonl.
+
+    Returns (lines, problems); lines are the valid event dicts in file
+    order, problems are "line <n>: <problem>" strings. Absent file means
+    an empty log.
+    """
+    path = confined_path(lit_dir, "screen", "decisions.jsonl")
+    if not path.exists():
+        return [], []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], ["cannot read {0}: {1}".format(path, exc)]
+    lines, problems, prev, seen, hashes = [], [], 0, set(), {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            obj = None
+        problem = _screen_line_problem(obj, prev, seen, lit_dir, hashes)
+        if problem:
+            problems.append("line {0}: {1}".format(n, problem))
+            continue
+        prev = obj["seq"]
+        seen.add(prev)
+        lines.append(obj)
+    return lines, problems
+
+
+def _screen_log_append(lit_dir, events):
+    """Append event lines: read, append, atomic_write (search log idiom).
+
+    ponytail: whole-file rewrite per append; switch to append-open if logs
+    reach thousands of lines.
+    """
+    path = confined_path(lit_dir, "screen", "decisions.jsonl")
+    lines = []
+    if path.exists():
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    lines.extend(json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+                 for e in events)
+    atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _screen_pool_ok(pool):
+    if not isinstance(pool, dict) or not isinstance(pool.get("candidates"), list):
+        return False
+    return all(isinstance(c, dict) and isinstance(c.get("key"), str)
+               and isinstance(c.get("ids"), dict)
+               and isinstance(c.get("members"), list)
+               for c in pool["candidates"])
+
+
+def _screen_preconditions(lit_dir):
+    """Shared screen preconditions in spec order.
+
+    Returns (protocol, pool, log), or None after printing FAIL lines.
+    """
+    protocol, problems = load_protocol(lit_dir)
+    if problems:
+        for problem in problems:
+            print("FAIL protocol: {0}".format(problem))
+        return None
+    try:
+        with open(confined_path(lit_dir, "candidates.json"),
+                  encoding="utf-8") as fh:
+            pool = json.load(fh)
+    except (OSError, ValueError):
+        pool = None
+    if not _screen_pool_ok(pool):
+        print("FAIL candidates: no candidates.json under {0}; "
+              "run --candidates".format(lit_dir))
+        return None
+    log, problems = _screen_load_log(lit_dir)
+    if problems:
+        for problem in problems:
+            print("FAIL screen: {0}".format(problem))
+        return None
+    return protocol, pool, log
+
+
+def _screen_member_ids(obj):
+    return ["{0}:{1}".format(m.get("source"), m.get("native_id"))
+            for m in obj.get("members") or [] if isinstance(m, dict)]
+
+
+def _screen_join(cands, log):
+    """Reattach log lines to pool candidates (spec Join algorithm).
+
+    Returns {"attached": {index: [lines]}, "orphans": [line],
+    "conflicts": [(line, reason, [indices])], "superseded": set(seq)}.
+    """
+    by_key = {}
+    by_id = {"doi": {}, "openalex": {}, "arxiv": {}}
+    by_member = {}
+    for i, c in enumerate(cands):
+        by_key.setdefault(c["key"], []).append(i)
+        for field, index in by_id.items():
+            value = c["ids"].get(field)
+            if isinstance(value, str) and value:
+                index.setdefault(value, []).append(i)
+        for member in set(_screen_member_ids(c)):
+            by_member.setdefault(member, []).append(i)
+    attached, orphans, conflicts, superseded = {}, [], [], set()
+    for line in log:
+        if line["event"] == "decide":
+            superseded.update(line["supersedes"])
+        hits = by_key.get(line["key"], [])
+        if len(hits) != 1:
+            hits = []  # duplicate pool key: unmatched by the key step
+        for field in ("doi", "openalex", "arxiv"):
+            value = line["ids"].get(field)
+            if not hits and isinstance(value, str) and value:
+                hits = by_id[field].get(value, [])
+        if not hits:
+            found = set()
+            for member in _screen_member_ids(line):
+                found.update(by_member.get(member, []))
+            hits = sorted(found)
+        if not hits:
+            orphans.append(line)
+        elif len(hits) > 1:
+            conflicts.append((line, "ambiguous match", hits))
+        elif any(isinstance(line["ids"].get(f), str) and line["ids"].get(f)
+                 and cands[hits[0]]["ids"].get(f)
+                 and line["ids"].get(f) != cands[hits[0]]["ids"].get(f)
+                 for f in ("doi", "openalex")):
+            conflicts.append((line, "ids contradict", hits))
+        else:
+            attached.setdefault(hits[0], []).append(line)
+    return {"attached": attached, "orphans": orphans,
+            "conflicts": conflicts, "superseded": superseded}
+
+
+def _screen_effective(lines, superseded):
+    """(state, tier, tier_lines) from attached lines, or None when no live
+    decide line. Human tier outranks LLM tier; disagreement is conflict."""
+    live = [l for l in lines
+            if l["event"] == "decide" and l["seq"] not in superseded]
+    if not live:
+        return None
+    human = [l for l in live if l["decider"] == "human"]
+    tier_lines = human or live
+    states = set(l["state"] for l in tier_lines)
+    state = states.pop() if len(states) == 1 else "conflict"
+    return state, ("human" if human else "llm"), tier_lines
+
+
+def _screen_audit(attached):
+    """Audit counts over attached lines (spec LLM guard item 3)."""
+    llm = audited = agree = 0
+    pending = []
+    for i, lines in attached.items():
+        decides = [l for l in lines if l["event"] == "decide"]
+        llm_lines = [l for l in decides if l["decider"] == "llm"]
+        if not llm_lines:
+            continue
+        llm += 1
+        first_llm = min(l["seq"] for l in llm_lines)
+        later = [l for l in decides
+                 if l["decider"] == "human" and l["seq"] > first_llm]
+        if not later:
+            pending.append(i)
+            continue
+        audited += 1
+        human = min(later, key=lambda l: l["seq"])
+        before = max((l for l in llm_lines if l["seq"] < human["seq"]),
+                     key=lambda l: l["seq"])
+        if before["state"] == human["state"]:
+            agree += 1
+    return {"llm": llm, "audited": audited, "need": _screen_need(llm),
+            "agree": agree, "pending": pending}
+
+
+def _screen_need(llm):
+    """ceil(0.10 * llm) in exact integer arithmetic; 0 when llm is 0."""
+    return (llm + 9) // 10
+
+
+def _screen_view(cands, log):
+    """Join plus per-candidate effective state and audit counts."""
+    view = _screen_join(cands, log)
+    view["effective"] = [
+        _screen_effective(view["attached"].get(i, []), view["superseded"])
+        for i in range(len(cands))]
+    view["audit"] = _screen_audit(view["attached"])
+    return view
+
+
+def _screen_live_conflicts(view):
+    return [c for c in view["conflicts"]
+            if c[0]["seq"] not in view["superseded"]]
 
 
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",

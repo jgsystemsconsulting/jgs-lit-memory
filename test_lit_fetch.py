@@ -5704,6 +5704,301 @@ def test_f2_harvest_main_dispatch():
         lit_fetch.verb_harvest = real_verb
 
 
+# ---------------------------------------------------------------------------
+# F3 screening queue checks
+# ---------------------------------------------------------------------------
+
+F3_TITLE = "Finite-key security of field QKD"
+F3_DOI = "10.1103/physrevx.1.000001"
+F3_TKEY = "title:finite key security of field qkd|2021"
+
+
+def _f3_rec(source, native_id, title=F3_TITLE, year=2021, doi=None,
+            wid=None, arxiv=None, language=None, authors=("Jane Smith",)):
+    return lit_fetch.make_candidate(
+        source, native_id, "q", 1,
+        ids={"doi": doi, "openalex": wid, "arxiv": arxiv},
+        title=title, authors=list(authors), year=year, language=language,
+        source_url="https://example.org/" + str(native_id))
+
+
+def _f3_protocol(sources, year_from=None, year_to=None, languages=()):
+    payload = {
+        "purpose": "Which QKD protocols demonstrated finite-key security "
+                   "in field trials?",
+        "eligibility": {"include": ["quantum key distribution"],
+                        "exclude": ["simulation-only studies"],
+                        "year_from": year_from, "year_to": year_to,
+                        "languages": list(languages)},
+        "sources": [{"id": sid} for sid in sources],
+    }
+    lit_fetch.apply_protocol_defaults(payload)
+    payload["created"] = "2026-12-13T00:00:00Z"
+    assert lit_fetch.validate_protocol(payload) == []
+    return payload
+
+
+def _f3_build(lit, by_source, **eligibility):
+    """Write protocol plus search files (openalex always declared), then
+    build candidates.json through the real --candidates verb."""
+    sources = ["openalex"] + [s for s in lit_fetch.PROTOCOL_SOURCE_IDS
+                              if s in by_source and s != "openalex"]
+    _f2_write_protocol(lit, _f3_protocol(sources, **eligibility))
+    for sid in sources:
+        _f2_write_search(lit, sid, by_source.get(sid, []))
+    with fake_http(_forbidden_url) as get:
+        rc, out, err = _run_main(["--candidates", "--dir", str(lit)])
+    assert rc == 0 and get.calls == [], out + err
+    return json.loads((lit / "candidates.json").read_text(encoding="utf-8"))
+
+
+def _f3_call(fn, *args):
+    """Call a verb function with stdout/stderr captured and network banned."""
+    out, err = io.StringIO(), io.StringIO()
+    with fake_http(_forbidden_url) as get, \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = fn(*args)
+    assert get.calls == []
+    return rc, out.getvalue(), err.getvalue()
+
+
+def _f3_cand(key, doi=None, wid=None, arxiv=None, members=(), title=F3_TITLE,
+             year=2021):
+    return {"key": key,
+            "ids": {"doi": doi, "openalex": wid, "arxiv": arxiv,
+                    "pmid": None, "pmcid": None, "s2": None},
+            "members": [{"source": s, "native_id": n} for s, n in members],
+            "title": title, "year": year}
+
+
+def _f3_prompt(lit, text="Screen against include and exclude."):
+    data = text.encode("utf-8")
+    sha = lit_fetch.hashlib.sha256(data).hexdigest()
+    path = lit / "screen" / "prompts" / (sha + ".txt")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return sha
+
+
+def _f3_ev(seq, snap, state="include", decider="human", supersedes=(),
+           sha=None):
+    line = {"schema_version": 1, "seq": seq, "event": "decide",
+            "at": "2026-12-13T00:00:00Z"}
+    line.update({k: snap[k] for k in ("key", "ids", "members", "title",
+                                       "year")})
+    line.update({"state": state, "reason": "r " + state, "decider": decider,
+                 "model": "glm-5.3" if decider == "llm" else None,
+                 "prompt_sha256": sha if decider == "llm" else None,
+                 "supersedes": list(supersedes)})
+    return line
+
+
+def _f3_write_log(lit, lines):
+    path = lit / "screen" / "decisions.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(l if isinstance(l, str) else json.dumps(l)
+                              for l in lines) + "\n", encoding="utf-8")
+
+
+def _f3_log(lit):
+    path = lit / "screen" / "decisions.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in
+            path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_f3_join_steps():
+    pool = [
+        _f3_cand("doi:10.1/a", doi="10.1/a", members=[("crossref", "10.1/a")]),
+        _f3_cand("wid:W1", wid="W1", members=[("openalex", "W1")]),
+        _f3_cand("title:b|2021", arxiv="2101.00001",
+                 members=[("arxiv", "2101.00001")]),
+        _f3_cand("semantic_scholar:p9", members=[("semantic_scholar", "p9")]),
+    ]
+    cases = [
+        (_f3_cand("doi:10.1/a"), 0),                      # step 1 key
+        (_f3_cand("old:1", doi="10.1/a"), 0),             # step 2 DOI
+        (_f3_cand("old:2", wid="W1"), 1),                 # step 3 W-id
+        (_f3_cand("old:3", arxiv="2101.00001"), 2),       # step 4 arXiv
+        (_f3_cand("old:4", members=[("semantic_scholar", "p9")]), 3),
+    ]
+    for seq, (snap, want) in enumerate(cases, 1):
+        view = lit_fetch._screen_join(pool, [_f3_ev(seq, snap)])
+        assert list(view["attached"]) == [want], (seq, view)
+        assert view["orphans"] == [] and view["conflicts"] == []
+    # first matching step wins: the key hit stops before a differing DOI
+    # would be consulted, and W1 carries no DOI, so nothing contradicts.
+    view = lit_fetch._screen_join(pool, [_f3_ev(1, _f3_cand("wid:W1"))])
+    assert list(view["attached"]) == [1]
+    # duplicate pool key: the key step treats both as unmatched
+    dup = [_f3_cand("k", doi="10.1/x"), _f3_cand("k", doi="10.1/y")]
+    view = lit_fetch._screen_join(dup, [_f3_ev(1, _f3_cand("k", doi="10.1/y"))])
+    assert list(view["attached"]) == [1]
+    view = lit_fetch._screen_join(dup, [_f3_ev(1, _f3_cand("k"))])
+    assert [l["seq"] for l in view["orphans"]] == [1]
+
+
+def test_f3_join_conflicts():
+    pool = [
+        _f3_cand("doi:10.1/q", doi="10.1/q", members=[("crossref", "10.1/q")]),
+        _f3_cand("wid:W2", wid="W2", members=[("openalex", "W1")]),
+        _f3_cand("wid:W3", wid="W3", members=[("openalex", "W1")]),
+    ]
+    # member step matches two candidates: ambiguous match
+    snap = _f3_cand("doi:10.1/x", doi="10.1/x", members=[("openalex", "W1")])
+    view = lit_fetch._screen_join(pool, [_f3_ev(1, snap)])
+    assert [(l["seq"], r, h) for l, r, h in view["conflicts"]] == [
+        (1, "ambiguous match", [1, 2])]
+    assert view["attached"] == {}
+    # one match whose W-id contradicts the snapshot: ids contradict
+    snap = _f3_cand("old", wid="W1", members=[("openalex", "W1")])
+    view = lit_fetch._screen_join(pool[:2], [_f3_ev(1, snap)])
+    assert [(l["seq"], r, h) for l, r, h in view["conflicts"]] == [
+        (1, "ids contradict", [1])]
+    # DOI contradiction on a single arXiv match
+    pool2 = [_f3_cand("doi:10.1/b", doi="10.1/b", arxiv="2101.1")]
+    snap = _f3_cand("old", doi="10.1/a", arxiv="2101.1")
+    view = lit_fetch._screen_join(pool2, [_f3_ev(1, snap)])
+    assert view["conflicts"][0][1] == "ids contradict"
+    # supersedes are gathered from decide lines
+    view = lit_fetch._screen_join(pool2, [
+        _f3_ev(1, pool2[0]), _f3_ev(2, pool2[0], supersedes=[1])])
+    assert view["superseded"] == {1}
+
+
+def test_f3_effective_and_audit():
+    c = _f3_cand("k")
+    h1 = _f3_ev(1, c, "include")
+    h2 = _f3_ev(2, c, "exclude")
+    l1 = _f3_ev(3, c, "exclude", decider="llm", sha="0" * 64)
+    eff = lit_fetch._screen_effective
+    assert eff([], set()) is None
+    assert eff([h1], {1}) is None
+    assert eff([h1, l1], set())[:2] == ("include", "human")
+    assert eff([l1], set())[:2] == ("exclude", "llm")
+    assert eff([h1, h2], set())[0] == "conflict"
+    assert eff([h1, h2], {1})[:2] == ("exclude", "human")
+    # audit: LLM first, later human agrees or not
+    a = _f3_ev(1, c, "include", decider="llm", sha="0" * 64)
+    b = _f3_ev(2, c, "include")
+    x = _f3_ev(3, c, "exclude", decider="llm", sha="0" * 64)
+    y = _f3_ev(4, c, "include")
+    audit = lit_fetch._screen_audit({0: [a, b], 1: [x, y], 2: [a]})
+    assert (audit["llm"], audit["audited"], audit["agree"]) == (3, 2, 1)
+    assert audit["pending"] == [2]
+    assert [lit_fetch._screen_need(n) for n in (0, 1, 9, 10, 11, 12, 20, 21)] \
+        == [0, 1, 1, 1, 2, 2, 2, 3]
+
+
+def test_f3_log_load_problems():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        assert lit_fetch._screen_load_log(lit) == ([], [])
+        c = _f3_cand("k")
+        sha = _f3_prompt(lit)
+        good = _f3_ev(1, c, decider="llm", sha=sha)
+        _f3_write_log(lit, [good, "", _f3_ev(2, c, supersedes=[1])])
+        lines, problems = lit_fetch._screen_load_log(lit)
+        assert problems == [] and [l["seq"] for l in lines] == [1, 2]
+        cases = [
+            ([good, "not json"], "line 2: not a JSON object"),
+            ([dict(good, event="retire")],
+             "line 1: event must be decide or promote"),
+            ([dict(good, extra=1)],
+             "line 1: keys do not match the decide event"),
+            ([dict(good, schema_version=2)], "line 1: schema_version must be 1"),
+            ([good, dict(good)],
+             "line 2: seq must be an integer greater than 1"),
+            ([dict(good, supersedes=[5])],
+             "line 1: supersedes must list earlier seq numbers"),
+            ([good, dict(good, seq=2, supersedes=[3])],
+             "line 2: supersedes must list earlier seq numbers"),
+            ([dict(good, state="keep")],
+             "line 1: state must be include, exclude, or ambiguous"),
+            ([dict(good, reason=" ")],
+             "line 1: reason must be a non-empty string"),
+            ([dict(good, decider="human")],
+             "line 1: human line needs null model and prompt_sha256"),
+            ([dict(good, model="")], "line 1: llm line needs a non-empty model"),
+            ([dict(good, prompt_sha256="ABC")],
+             "line 1: prompt_sha256 must be 64 lowercase hex"),
+            ([dict(good, prompt_sha256="1" * 64)],
+             "line 1: prompt file missing: " + "1" * 64),
+        ]
+        for lines, want in cases:
+            _f3_write_log(lit, lines)
+            assert want in lit_fetch._screen_load_log(lit)[1], (want, lines)
+        _f3_write_log(lit, [good])
+        prompt = lit / "screen" / "prompts" / (sha + ".txt")
+        prompt.write_bytes(prompt.read_bytes() + b"x")
+        assert lit_fetch._screen_load_log(lit)[1] == [
+            "line 1: prompt file hash mismatch: " + sha]
+
+
+def test_f3_store_writes():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        assert not (lit / "screen").exists()
+        c = _f3_cand("k")
+        lit_fetch._screen_log_append(lit, [_f3_ev(1, c)])
+        path = lit / "screen" / "decisions.jsonl"
+        path.write_bytes(path.read_bytes().rstrip(b"\r\n"))
+        lit_fetch._screen_log_append(lit, [_f3_ev(2, c)])
+        assert [l["seq"] for l in _f3_log(lit)] == [1, 2]
+        assert lit_fetch._screen_load_log(lit)[1] == []
+        target = lit / "bytes.txt"
+        lit_fetch.atomic_write_bytes(target, b"a\nb")
+        assert target.read_bytes() == b"a\nb"
+        # a planted .tmp symlink is unlinked, never written through
+        outside = pathlib.Path(tmp) / "outside"
+        outside.mkdir()
+        (outside / "victim").write_bytes(b"original")
+        if _symlink_or_skip(lit / "bytes.txt.tmp", outside / "victim"):
+            lit_fetch.atomic_write_bytes(target, b"new")
+            assert (outside / "victim").read_bytes() == b"original"
+            assert target.read_bytes() == b"new"
+        # a screen/ directory symlinked outside the corpus is refused
+        lit2 = pathlib.Path(tmp) / "lit2"
+        lit2.mkdir()
+        if _symlink_or_skip(lit2 / "screen", outside):
+            try:
+                lit_fetch._screen_log_append(lit2, [_f3_ev(1, c)])
+                raise AssertionError("expected IdentityError")
+            except lit_fetch.IdentityError:
+                pass
+            assert sorted(p.name for p in outside.iterdir()) == ["victim"]
+
+
+def test_f3_preconditions_helper():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit.mkdir()
+        rc, out, _ = _f3_call(lit_fetch._screen_preconditions, lit)
+        assert rc is None and out.startswith(
+            "FAIL protocol: no protocol.json under "), out
+        _f2_write_protocol(lit, _f3_protocol(["openalex"]))
+        want = ("FAIL candidates: no candidates.json under {0}; "
+                "run --candidates\n".format(lit))
+        for content in (None, "not json", "[]", '{"candidates": {}}',
+                        '{"candidates": [1]}'):
+            path = lit / "candidates.json"
+            if content is None:
+                if path.exists():
+                    path.unlink()
+            else:
+                path.write_text(content, encoding="utf-8")
+            rc, out, _ = _f3_call(lit_fetch._screen_preconditions, lit)
+            assert rc is None and out == want, (content, out)
+        pool = _f3_build(lit, {})
+        _f3_write_log(lit, ["oops"])
+        rc, out, _ = _f3_call(lit_fetch._screen_preconditions, lit)
+        assert rc is None and out == "FAIL screen: line 1: not a JSON object\n"
+        _f3_write_log(lit, [])
+        (lit / "screen" / "decisions.jsonl").unlink()
+        rc, out, _ = _f3_call(lit_fetch._screen_preconditions, lit)
+        assert out == "" and rc[1] == pool and rc[2] == []
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -5862,6 +6157,12 @@ CHECKS = [
     test_f2_arxiv_doctype_refused,
     test_f2_harvest_limit_defaults,
     test_f2_harvest_main_dispatch,
+    test_f3_join_steps,
+    test_f3_join_conflicts,
+    test_f3_effective_and_audit,
+    test_f3_log_load_problems,
+    test_f3_store_writes,
+    test_f3_preconditions_helper,
 ]
 
 
