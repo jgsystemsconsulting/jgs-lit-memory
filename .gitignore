@@ -19,3 +19,4 @@ brainstorms/
 # Operator debris (keep/drop decision 2026-11-02: gitignore, files stay on disk)
 *.pdf
 /*.html
+pilots/qkd-doe/cells/

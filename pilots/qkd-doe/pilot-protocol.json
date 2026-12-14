@@ -1,0 +1,26 @@
+{
+  "purpose": "quantum key distribution",
+  "method": "systematic_review",
+  "reporting_standard": "PRISMA_2020",
+  "eligibility": {
+    "logic": "focused_question",
+    "include": ["quantum key distribution"],
+    "exclude": [],
+    "year_from": 1984,
+    "year_to": 2024,
+    "languages": ["en"]
+  },
+  "sources": [{"id": "openalex", "bias_note": "openalex coverage note"}],
+  "scheme": {"id": "openalex_topics", "boundary": ["T10020"]},
+  "seeds": [],
+  "doe_cell_id": null,
+  "thresholds": {
+    "recall_candidates": "RECORD_ONLY",
+    "recall_captured": "RECORD_ONLY",
+    "precision": "RECORD_ONLY",
+    "coverage": "RECORD_ONLY",
+    "agreement": "RECORD_ONLY"
+  },
+  "commit_at": null,
+  "created": "2026-12-14T00:00:00Z"
+}
