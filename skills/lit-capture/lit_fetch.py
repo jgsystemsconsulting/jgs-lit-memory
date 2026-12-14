@@ -5460,7 +5460,7 @@ def _scheme_basis_lines(protocol, papers, view):
     by_source = "scheme by-source: " + "; ".join(segments)
     if scheme_id == "user_taxonomy":
         circularity = "scheme circularity: NOT_RUN user_taxonomy-no-boundary; " \
-            "labels recorded judgments"
+            "labels are recorded judgments"
     elif filtered:
         circularity = "scheme circularity: NOT_RUN " \
             "boundary_pre_filters_openalex_pool; no corpus-wide purity claimed"

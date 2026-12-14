@@ -7110,7 +7110,7 @@ def test_f4_scheme_user_taxonomy_output():
         assert code == 0
         assert lines[0] == "scheme: user_taxonomy"
         assert "scheme boundary: size=0 empty=true topic-filter=none" in lines
-        assert "scheme circularity: NOT_RUN user_taxonomy-no-boundary; labels recorded judgments" in lines
+        assert "scheme circularity: NOT_RUN user_taxonomy-no-boundary; labels are recorded judgments" in lines
         assert "scheme by-source: openalex: in=1 out=1 unknown=0 conflict=1" in lines, lines
         assert "scheme facets: papers=3 in=1 out=1 unknown=0 conflict=1" in lines
         assert 'assign W1 facet=in labels=["Field trial"] decider=human reason="fits the declared labels"' in lines
@@ -7119,6 +7119,25 @@ def test_f4_scheme_user_taxonomy_output():
         assert "conflict paper_id=W3 seqs=3,4 deciders=llm,llm" in lines
         code, out = _f4_call(lit_fetch.verb_scheme, lit, "audit", 50)
         assert any(l.startswith('assign W3 facet=conflict') for l in out.splitlines()[7:])
+        assert _f4_tree(lit) == before
+
+
+def test_f4_scheme_orphan_block():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        _f4_write_log(lit, [
+            _f4_ev(1, "W1", labels=["Field trial"]),
+            _f4_ev(2, "W9", labels=["Theory"]),
+        ])
+        before = _f4_tree(lit)
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "all", 50)
+        lines = out.splitlines()
+        assert code == 0
+        assert "scheme orphans: 1" in lines
+        assert 'orphan seq=2 paper_id=W9 labels=["Theory"]' in lines
         assert _f4_tree(lit) == before
 
 
@@ -7314,6 +7333,7 @@ CHECKS = [
     test_f4_scheme_openalex_output,
     test_f4_scheme_empty_boundary_basis,
     test_f4_scheme_user_taxonomy_output,
+    test_f4_scheme_orphan_block,
 ]
 
 
