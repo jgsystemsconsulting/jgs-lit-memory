@@ -5142,7 +5142,8 @@ def verb_screen_promote(lit_dir, dry_run):
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
-              "init_protocol", "protocol_check", "search", "candidates")
+              "init_protocol", "protocol_check", "search", "candidates",
+              "screen", "screen_decide", "screen_promote")
 
 
 def build_parser():
@@ -5159,16 +5160,24 @@ def build_parser():
     p.add_argument("--harvest", metavar="FILE",
                    help="anchor W-id file (JSON list or pipe-separated); two-layer snowball. Ranking: pool degree desc, cited_by_count desc, year desc, W-id asc")
     p.add_argument("--dry-run", action="store_true",
-                   help="with --harvest: write ranked candidates only, no .lit writes; with --search: print count lines, write nothing")
+                   help="with --harvest: write ranked candidates only, no .lit writes; with --search: print count lines, write nothing; with --screen-promote: print would-queue lines, write nothing")
     p.add_argument("--out", help="pool JSON path for --harvest --dry-run (default candidates.json in cwd) or --candidates (default candidates.json under --dir)")
     p.add_argument("--search", action="store_true",
                    help="run protocol-driven per-source searches; write search/<id>.json and search/log.jsonl")
     p.add_argument("--candidates", action="store_true",
                    help="merge search/<id>.json files into deduplicated candidates.json pool")
+    p.add_argument("--screen", action="store_true",
+                   help="screening queue and counts (read-only); see --state and --limit")
+    p.add_argument("--screen-decide", action="store_true",
+                   help="record screening decisions from the --file payload")
+    p.add_argument("--screen-promote", action="store_true",
+                   help="append reviewed includes to inbox.jsonl; --dry-run previews")
+    p.add_argument("--state", choices=SCREEN_LIST_STATES, default=None,
+                   help="with --screen: queue block to list (default unseen)")
     p.add_argument("--source", action="append", metavar="ID", default=None,
                    help="with --search: run only this source id (repeatable)")
     p.add_argument("--limit", type=int, default=None,
-                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000)")
+                   help="with --harvest apply: max seeds write (default 300; 0 emits none); with --search: max records per source (default 200, range 1-1000); with --screen: max lines per listed block (default 50, range 1-1000)")
     p.add_argument("--per-anchor-cap", type=int, default=HARVEST_PER_ANCHOR_CAP,
                    help="with --harvest: max citing works read per anchor (default 100)")
     p.add_argument("--inbox", action="store_true", help="triage .lit/inbox.jsonl")
@@ -5196,8 +5205,8 @@ def build_parser():
     p.add_argument("--protocol-check", action="store_true",
                    help="validate the existing review protocol")
     p.add_argument("--id", help="W-id target of --brief-write/--brief-restub")
-    p.add_argument("--file", help="payload JSON path for --brief-write "
-                                  "and --init-protocol")
+    p.add_argument("--file", help="payload JSON path for --brief-write, "
+                                  "--init-protocol, and --screen-decide")
     p.add_argument("--human", action="store_true",
                    help="--brief-write also replaces the human block from the payload")
     p.add_argument("--dir", default=".lit", help="corpus root (default .lit)")
@@ -5219,7 +5228,8 @@ def pick_verb(args):
         names.remove("title")   # --title is the required modifier of --arxiv
     if len(names) != 1:
         print("error: give exactly one of --doi/--openalex/--arxiv/--title/"
-              "--ids/--harvest/--search/--candidates/--inbox/--status/--check/--enrich-pending/"
+              "--ids/--harvest/--search/--candidates/--screen/--screen-decide/"
+              "--screen-promote/--inbox/--status/--check/--enrich-pending/"
               "--brief-status/--brief-check/--brief-write/--brief-restub/"
               "--audit/--merge/--init-protocol/--protocol-check",
               file=sys.stderr)
@@ -5228,6 +5238,9 @@ def pick_verb(args):
 
 
 def validate_verb(args, verb):
+    if args.state is not None and verb != "screen":
+        print("error: --state needs --screen", file=sys.stderr)
+        sys.exit(2)
     if verb == "doi":
         d = bare_doi(args.doi)
         if not d or not d.startswith("10."):
@@ -5282,9 +5295,34 @@ def validate_verb(args, verb):
         if args.source:
             print("error: --source needs --search", file=sys.stderr)
             sys.exit(2)
+    elif verb in ("screen", "screen_decide", "screen_promote"):
+        if args.out is not None or args.per_anchor_cap != HARVEST_PER_ANCHOR_CAP:
+            print("error: --out/--per-anchor-cap need --harvest",
+                  file=sys.stderr)
+            sys.exit(2)
+        if args.source:
+            print("error: --source needs --search", file=sys.stderr)
+            sys.exit(2)
+        if args.dry_run and verb != "screen_promote":
+            print("error: --dry-run needs --harvest, --search, or "
+                  "--screen-promote", file=sys.stderr)
+            sys.exit(2)
+        if verb == "screen":
+            if args.limit is not None and not 1 <= args.limit <= SCREEN_MAX_LIMIT:
+                print("error: --limit for --screen must be in range 1-1000",
+                      file=sys.stderr)
+                sys.exit(2)
+        elif args.limit is not None:
+            print("error: --limit needs --harvest, --search, or --screen",
+                  file=sys.stderr)
+            sys.exit(2)
+        if verb == "screen_decide" and not args.file:
+            print("error: --screen-decide needs --file <payload.json>",
+                  file=sys.stderr)
+            sys.exit(2)
     elif verb == "candidates":
         if args.dry_run or args.source:
-            print("error: --dry-run needs --harvest or --search; "
+            print("error: --dry-run needs --harvest, --search, or --screen-promote; "
                   "--source needs --search",
                   file=sys.stderr)
             sys.exit(2)
@@ -5294,7 +5332,8 @@ def validate_verb(args, verb):
             sys.exit(2)
     else:
         if args.dry_run or args.out is not None or args.source:
-            print("error: --dry-run/--out need --harvest or --search; "
+            print("error: --dry-run/--out need --harvest, --search, or "
+                  "--screen-promote; "
                   "--source needs --search",
                   file=sys.stderr)
             sys.exit(2)
@@ -5359,6 +5398,13 @@ def main(argv=None):
                                args.source)
         elif verb == "candidates":
             return verb_candidates(lit_dir, args.out)
+        elif verb == "screen":
+            return verb_screen(lit_dir, args.state or "unseen",
+                               args.limit or SCREEN_DEFAULT_LIMIT)
+        elif verb == "screen_decide":
+            return verb_screen_decide(lit_dir, args.file)
+        elif verb == "screen_promote":
+            return verb_screen_promote(lit_dir, args.dry_run)
         elif verb == "inbox":
             verb_inbox(lit_dir, api_key, run)
         elif verb == "status":

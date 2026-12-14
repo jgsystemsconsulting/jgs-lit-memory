@@ -6581,6 +6581,34 @@ def test_f3_promote_refusals():
         assert "skip doi:10.1/new: already promoted doi:10.1/new" in lines
         assert lines[-1] == "screen promote: queued=0 skipped=7 held=0"
         assert (lit / "inbox.jsonl").read_bytes() == data
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {"crossref": [_f3_rec("crossref", F3_DOI, doi=F3_DOI)]})
+        _f3_decide(lit, tmp, _f3_human(("doi:" + F3_DOI, "include")))
+        (lit / "inbox.jsonl").write_text(
+            json.dumps({"ref": "doi:" + F3_DOI}) + "\n" +
+            json.dumps({"ref": "title:zzz|2021"}) + "\n", encoding="utf-8")
+        big = _f3_rec("openalex", "W22", doi=F3_DOI, wid="W22")
+        big["key"] = "wid:W22"
+        big["members"] = [{"source": "openalex", "native_id": "W22"}]
+        pool_path = lit / "candidates.json"
+        pool = json.loads(pool_path.read_text(encoding="utf-8"))
+        pool["candidates"] = [big]
+        pool_path.write_text(json.dumps(pool), encoding="utf-8")
+        assert lit_fetch.entry_key(dict(big, _ref=("wid", "W22"))) == (
+            "wid:W22")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = lit_fetch.verb_screen_promote(lit, False)
+        assert rc == 0 and out.getvalue().splitlines() == [
+            "skip wid:W22: already queued doi:" + F3_DOI,
+            "screen promote: queued=0 skipped=1 held=0"], out.getvalue()
+        assert len(_f3_inbox(lit)) == 2
+        events = [json.loads(l) for l in (
+            lit / "screen" / "decisions.jsonl").read_text(
+                encoding="utf-8").splitlines() if l.strip()]
+        assert events[-1]["event"] == "promote"
+        assert events[-1]["entry_key"] == "doi:" + F3_DOI
+        assert events[-1]["via"] == "already_queued"
 
 
 def test_f3_promote_audit_gate():
@@ -6662,6 +6690,128 @@ def test_f3_promote_dry_run():
             "skip doi:10.1/b: already queued doi:10.1/b",
             "screen promote: would_queue=1 skipped=1 held=0 (dry run)"], out
         assert _f2_tree_bytes(lit) == before
+
+
+def _f3_main(argv):
+    with fake_http(_forbidden_url) as get:
+        rc, out, err = _run_main(argv)
+    assert get.calls == []
+    return rc, out, err
+
+
+def test_f3_main_end_to_end():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        ax = _f3_rec("arxiv", "2001.01234", arxiv="2001.01234")
+        _f3_build(lit, {"arxiv": [ax]})
+        payload = pathlib.Path(tmp) / "payload.json"
+        payload.write_text(json.dumps(_f3_human((F3_TKEY, "include"))),
+                           encoding="utf-8")
+        rc, out, err = _f3_main(["--screen-decide", "--file", str(payload),
+                                 "--dir", str(lit)])
+        assert rc == 0 and out.splitlines()[-1] == (
+            "screen decide: recorded=1 superseded=0"), out + err
+        _f3_build(lit, {"crossref": [_f3_rec("crossref", F3_DOI, doi=F3_DOI)],
+                        "arxiv": [ax]})
+        rc, out, _ = _f3_main(["--screen", "--state", "include",
+                               "--dir", str(lit)])
+        assert rc == 0 and "screen orphans: 0" in out.splitlines()
+        assert any(l.startswith("queue doi:" + F3_DOI + " state=include ")
+                   for l in out.splitlines()), out
+        assert not any(l.startswith("written=") for l in out.splitlines())
+        rc, out, _ = _f3_main(["--screen", "--limit", "1", "--dir", str(lit)])
+        assert rc == 0
+        rc, out, _ = _f3_main(["--screen-promote", "--dry-run",
+                               "--dir", str(lit)])
+        assert rc == 0 and out.splitlines()[-1] == (
+            "screen promote: would_queue=1 skipped=0 held=0 (dry run)")
+        rc, out, _ = _f3_main(["--screen-promote", "--dir", str(lit)])
+        assert rc == 0 and out.splitlines() == [
+            "queued doi:{0}: doi:{0}".format(F3_DOI),
+            "screen promote: queued=1 skipped=0 held=0"]
+
+
+def test_f3_main_failures_exit_1():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        lit.mkdir()
+        payload = pathlib.Path(tmp) / "payload.json"
+        payload.write_text(json.dumps(_f3_human(("k", "include"))),
+                           encoding="utf-8")
+        verbs = (["--screen"], ["--screen-promote"],
+                 ["--screen-decide", "--file", str(payload)])
+        for verb in verbs:
+            before = _f2_tree_bytes(pathlib.Path(tmp))
+            rc, out, _ = _f3_main(verb + ["--dir", str(lit)])
+            assert rc == 1 and out.startswith("FAIL protocol: "), (verb, out)
+            assert _f2_tree_bytes(pathlib.Path(tmp)) == before
+        _f3_two(lit)
+        _f3_write_log(lit, ["not json"])
+        for verb in verbs:
+            before = _f2_tree_bytes(lit)
+            rc, out, _ = _f3_main(verb + ["--dir", str(lit)])
+            assert rc == 1, verb
+            assert out == "FAIL screen: line 1: not a JSON object\n", out
+            assert _f2_tree_bytes(lit) == before
+
+
+def test_f3_dispatch_shapes():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        cases = [
+            (["--candidates", "--state", "rule"],
+             "error: --state needs --screen"),
+            (["--screen", "--limit", "0"],
+             "error: --limit for --screen must be in range 1-1000"),
+            (["--screen", "--limit", "1001"],
+             "error: --limit for --screen must be in range 1-1000"),
+            (["--screen-decide"],
+             "error: --screen-decide needs --file <payload.json>"),
+            (["--screen", "--dry-run"],
+             "error: --dry-run needs --harvest, --search, or --screen-promote"),
+            (["--screen-decide", "--file", "p.json", "--dry-run"],
+             "error: --dry-run needs --harvest, --search, or --screen-promote"),
+            (["--screen-promote", "--limit", "5"],
+             "error: --limit needs --harvest, --search, or --screen"),
+            (["--screen-decide", "--file", "p.json", "--limit", "5"],
+             "error: --limit needs --harvest, --search, or --screen"),
+            (["--screen", "--out", "x.json"],
+             "error: --out/--per-anchor-cap need --harvest"),
+            (["--screen-promote", "--per-anchor-cap", "5"],
+             "error: --out/--per-anchor-cap need --harvest"),
+            (["--screen-promote", "--source", "crossref"],
+             "error: --source needs --search"),
+            (["--screen", "--screen-promote"], "error: give exactly one of "),
+            (["--screen", "--state", "bogus"], ""),
+        ]
+        for argv, want in cases:
+            before = _f2_tree_bytes(pathlib.Path(tmp))
+            rc, out, err = _f3_main(argv + ["--dir", str(lit)])
+            assert rc == 2, (argv, rc)
+            assert err.startswith(want) or (want == "" and "error:" in err), (
+                argv, err)
+            assert out == "" and _f2_tree_bytes(pathlib.Path(tmp)) == before
+        err = _f3_main(["--screen", "--screen-decide", "--dir", str(lit)])[2]
+        assert "--screen/--screen-decide/--screen-promote" in err
+        err = _f3_main(["--status", "--dry-run", "--dir", str(lit)])[2]
+        assert err.startswith(
+            "error: --dry-run/--out need --harvest, --search, or "
+            "--screen-promote; --source needs --search"), err
+        err = _f3_main(["--candidates", "--dry-run", "--dir", str(lit)])[2]
+        assert err.startswith(
+            "error: --dry-run needs --harvest, --search, or "
+            "--screen-promote; --source needs --search"), err
+        for argv, verb in ((["--search", "--dry-run"], "search"),
+                           (["--harvest", "a.json", "--dry-run"], "harvest"),
+                           (["--screen-promote", "--dry-run"],
+                            "screen_promote")):
+            args = lit_fetch.build_parser().parse_args(argv)
+            assert lit_fetch.pick_verb(args) == verb
+            assert lit_fetch.validate_verb(args, verb) is None
+        help_text = lit_fetch.build_parser().format_help()
+        for flag in ("--screen", "--screen-decide", "--screen-promote",
+                     "--state"):
+            assert flag in help_text
 
 
 CHECKS = [
@@ -6845,6 +6995,9 @@ CHECKS = [
     test_f3_promote_audit_gate,
     test_f3_promote_crash_order,
     test_f3_promote_dry_run,
+    test_f3_main_end_to_end,
+    test_f3_main_failures_exit_1,
+    test_f3_dispatch_shapes,
 ]
 
 
