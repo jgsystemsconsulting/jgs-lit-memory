@@ -6336,6 +6336,9 @@ def test_f3_decide_validation():
         one = [{"key": "doi:10.1/b", "state": "include", "reason": "r"}]
         bad = [
             ({"decider": "human", "decisions": [
+                {"key": ["doi:10.1/b"], "state": "include", "reason": "r"}]},
+             "FAIL decide[0]: key not in candidates.json: ['doi:10.1/b']"),
+            ({"decider": "human", "decisions": [
                 {"key": "doi:10.1/zz", "state": "include", "reason": "r"}]},
              "FAIL decide[0]: key not in candidates.json: doi:10.1/zz"),
             ({"decider": "human", "decisions": [
@@ -6448,6 +6451,217 @@ def test_f3_decide_resolves_conflicts():
         assert rc == 0, out
         assert _f3_log(lit)[-1]["supersedes"] == [1]
         assert _f3_lines(lit, "screen conflicts") == ["screen conflicts: 0"]
+
+
+def _f3_promote(lit, dry_run=False):
+    return _f3_call(lit_fetch.verb_screen_promote, lit, dry_run)
+
+
+def _f3_inbox(lit):
+    path = lit / "inbox.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(l) for l in
+            path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def test_f3_promote_entries():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {
+            "openalex": [_f3_rec("openalex", "W11", wid="W11",
+                                 title="Wid class paper here",
+                                 authors=["John Smith"])],
+            "crossref": [_f3_rec("crossref", "10.1/d", doi="10.1/d",
+                                 title="Doi class paper here",
+                                 authors=["Smith J"])],
+            "arxiv": [_f3_rec("arxiv", "2001.00002", arxiv="2001.00002",
+                              title="Title class paper here",
+                              authors=["J. K."])],
+        })
+        keys = ["wid:W11", "doi:10.1/d", "title:title class paper here|2021"]
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(
+            *[(k, "include") for k in keys]))
+        assert rc == 0, out
+        rc, out, _ = _f3_promote(lit)
+        assert rc == 0 and out.splitlines() == [
+            "queued wid:W11: W11",
+            "queued doi:10.1/d: doi:10.1/d",
+            "queued title:title class paper here|2021: "
+            "title:Title class paper here",
+            "screen promote: queued=3 skipped=0 held=0"], out
+        entries = _f3_inbox(lit)
+        for e in entries:
+            assert list(e) == ["ref", "title", "author", "year", "note",
+                               "added_at"]
+            assert lit_fetch.parse_ref(e["ref"]) is not None
+            assert e["note"] == "screen include: criterion include"
+        assert [e["author"] for e in entries] == ["Smith", "Smith", None]
+        assert [e["year"] for e in entries] == [2021, 2021, None]
+        promotes = [l for l in _f3_log(lit) if l["event"] == "promote"]
+        assert [(p["ref"], p["entry_key"], p["via"]) for p in promotes] == [
+            ("W11", "wid:W11", "queued"),
+            ("doi:10.1/d", "doi:10.1/d", "queued"),
+            ("title:Title class paper here",
+             "title:title class paper here", "queued")]
+        assert list(promotes[0]) == list(
+            lit_fetch.SCREEN_EVENT_KEYS["promote"])
+        assert lit_fetch._screen_author({"authors": ["Ab"]}) == "Ab"
+        assert lit_fetch._screen_author({"authors": ["J"]}) is None
+        assert lit_fetch._screen_author({"authors": []}) is None
+
+
+def test_f3_promote_refusals():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        pool = _f3_build(lit, {"crossref": [
+            _f3_rec("crossref", "10.1/cap", doi="10.1/cap",
+                    title="Captured paper title"),
+            _f3_rec("crossref", "10.1/q", doi="10.1/q", wid="W77",
+                    title="Queued paper title"),
+            _f3_rec("crossref", "10.1/t", doi="10.1/t",
+                    title="Folded Title Capture"),
+            _f3_rec("crossref", "10.1/w", doi="10.1/w", wid="W66",
+                    title="Wid captured title"),
+            _f3_rec("crossref", "10.1/new", doi="10.1/new",
+                    title="Fresh paper title")]})
+        base = pool["candidates"][0]
+        none_c = dict(base, key="semantic_scholar:p1",
+                      ids={f: None for f in lit_fetch.CANDIDATE_ID_FIELDS},
+                      members=[{"source": "semantic_scholar",
+                                "native_id": "p1"}],
+                      title=None, promote="none", ref=None)
+        notitle = dict(base, key="doi:10.1/nt",
+                       ids=dict(base["ids"], doi="10.1/nt"),
+                       members=[{"source": "crossref", "native_id": "10.1/nt"}],
+                       title="", promote="doi", ref="doi:10.1/nt")
+        pool["candidates"] = [none_c, notitle] + pool["candidates"]
+        (lit / "candidates.json").write_text(json.dumps(pool),
+                                             encoding="utf-8")
+        papers = lit / "papers"
+        papers.mkdir(parents=True, exist_ok=True)
+        (papers / "W9.json").write_text(json.dumps(
+            {"id": "W9", "doi": "10.1/cap", "display_name": "x"}),
+            encoding="utf-8")
+        (papers / "W8.json").write_text(json.dumps(
+            {"id": "W8", "doi": None,
+             "display_name": "folded title capture"}), encoding="utf-8")
+        (papers / "W66.json").write_text(json.dumps(
+            {"id": "W66", "doi": None, "display_name": "y"}),
+            encoding="utf-8")
+        existing = (b'{"ref": "doi:10.1/q"}\n'
+                    b'not json\n'
+                    b'{"ref": "W5", "note": "kept"}')
+        (lit / "inbox.jsonl").write_bytes(existing)
+        keys = ["semantic_scholar:p1", "doi:10.1/nt", "doi:10.1/cap",
+                "doi:10.1/q", "doi:10.1/t", "doi:10.1/w", "doi:10.1/new"]
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(
+            *[(k, "include") for k in keys]))
+        assert rc == 0, out
+        rc, out, _ = _f3_promote(lit)
+        assert rc == 0 and out.splitlines() == [
+            "skip semantic_scholar:p1: promote=none",
+            "skip doi:10.1/nt: no title",
+            "skip doi:10.1/cap: already captured",
+            "skip doi:10.1/q: already queued doi:10.1/q",
+            "skip doi:10.1/t: already captured",
+            "skip doi:10.1/w: already captured",
+            "queued doi:10.1/new: doi:10.1/new",
+            "screen promote: queued=1 skipped=6 held=0"], out
+        data = (lit / "inbox.jsonl").read_bytes()
+        assert data.startswith(existing + b"\n"), data
+        assert data.count(b"\n") == 4
+        promotes = [(l["key"], l["ref"], l["via"]) for l in _f3_log(lit)
+                    if l["event"] == "promote"]
+        assert promotes == [("doi:10.1/q", "doi:10.1/q", "already_queued"),
+                            ("doi:10.1/new", "doi:10.1/new", "queued")]
+        rc, out, _ = _f3_promote(lit)
+        lines = out.splitlines()
+        assert "skip doi:10.1/q: already promoted doi:10.1/q" in lines
+        assert "skip doi:10.1/new: already promoted doi:10.1/new" in lines
+        assert lines[-1] == "screen promote: queued=0 skipped=7 held=0"
+        assert (lit / "inbox.jsonl").read_bytes() == data
+
+
+def test_f3_promote_audit_gate():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        recs = [_f3_rec("crossref", "10.1/{0}".format(i),
+                        doi="10.1/{0}".format(i),
+                        title="Audit sample paper {0}".format(i))
+                for i in range(13)]
+        _f3_build(lit, {"crossref": recs})
+        llm_keys = ["doi:10.1/{0}".format(i) for i in range(12)]
+        rc, out, _ = _f3_decide(lit, tmp, _f3_llm(
+            *[(k, "include") for k in llm_keys]))
+        assert rc == 0, out
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/12", "include")))
+        assert rc == 0, out
+        rc, out, _ = _f3_promote(lit)
+        lines = out.splitlines()
+        assert "held doi:10.1/0: llm include awaiting audit (0/2)" in lines
+        assert "queued doi:10.1/12: doi:10.1/12" in lines
+        assert lines[-1] == "screen promote: queued=1 skipped=0 held=12"
+        order = sorted(llm_keys, key=lambda k: lit_fetch.hashlib.sha256(
+            k.encode("utf-8")).hexdigest())
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human((order[0], "include")))
+        rc, out, _ = _f3_promote(lit)
+        assert ("held {0}: llm include awaiting audit (1/2)".format(order[2])
+                in out.splitlines()), out
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human((order[1], "exclude")))
+        assert _f3_lines(lit, "screen audit") == [
+            "screen audit: llm=12 audited=2 need=2 agree=1"]
+        rc, out, _ = _f3_promote(lit)
+        lines = out.splitlines()
+        assert not any(l.startswith("held ") for l in lines), out
+        assert lines[-1] == "screen promote: queued=10 skipped=2 held=0"
+
+
+def test_f3_promote_crash_order():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_two(lit)
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/a", "include")))
+        assert rc == 0, out
+        real = lit_fetch._screen_log_append
+
+        def boom(lit_dir, events):
+            raise OSError("disk full")
+
+        lit_fetch._screen_log_append = boom
+        try:
+            try:
+                _f3_promote(lit)
+                raise AssertionError("expected OSError")
+            except OSError:
+                pass
+        finally:
+            lit_fetch._screen_log_append = real
+        assert [e["ref"] for e in _f3_inbox(lit)] == ["doi:10.1/a"]
+        assert [l["event"] for l in _f3_log(lit)] == ["decide"]
+        rc, out, _ = _f3_promote(lit)
+        assert out.splitlines()[0] == (
+            "skip doi:10.1/a: already queued doi:10.1/a")
+        assert _f3_log(lit)[-1]["via"] == "already_queued"
+        assert [e["ref"] for e in _f3_inbox(lit)] == ["doi:10.1/a"]
+
+
+def test_f3_promote_dry_run():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_two(lit)
+        (lit / "inbox.jsonl").write_text('{"ref": "doi:10.1/b"}\n',
+                                         encoding="utf-8")
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(
+            ("doi:10.1/a", "include"), ("doi:10.1/b", "include")))
+        assert rc == 0, out
+        before = _f2_tree_bytes(lit)
+        rc, out, _ = _f3_promote(lit, True)
+        assert rc == 0 and out.splitlines() == [
+            "would queue doi:10.1/a: doi:10.1/a",
+            "skip doi:10.1/b: already queued doi:10.1/b",
+            "screen promote: would_queue=1 skipped=1 held=0 (dry run)"], out
+        assert _f2_tree_bytes(lit) == before
 
 
 CHECKS = [
@@ -6626,6 +6840,11 @@ CHECKS = [
     test_f3_decide_validation,
     test_f3_decide_write,
     test_f3_decide_resolves_conflicts,
+    test_f3_promote_entries,
+    test_f3_promote_refusals,
+    test_f3_promote_audit_gate,
+    test_f3_promote_crash_order,
+    test_f3_promote_dry_run,
 ]
 
 

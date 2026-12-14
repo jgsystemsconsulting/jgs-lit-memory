@@ -5019,6 +5019,126 @@ def verb_screen_decide(lit_dir, file_path):
     return 0
 
 
+def _screen_author(candidate):
+    """Last whitespace token of the first author that, stripped of .,;,
+    is two or more characters (spec inbox_entry_shape; "Smith J" gives
+    Smith, "J. K." gives None)."""
+    authors = candidate.get("authors")
+    if not isinstance(authors, list) or not authors \
+            or not isinstance(authors[0], str):
+        return None
+    for token in reversed(authors[0].split()):
+        token = token.strip(".,;")
+        if len(token) >= 2:
+            return token
+    return None
+
+
+def _screen_entry(candidate, reason):
+    sources = set(m.get("source") for m in candidate["members"]
+                  if isinstance(m, dict))
+    return {
+        "ref": candidate["ref"],
+        "title": candidate["title"],
+        "author": _screen_author(candidate),
+        "year": None if sources == {"arxiv"} else candidate.get("year"),
+        "note": "screen include: " + reason,
+        "added_at": now_iso(),
+    }
+
+
+def _screen_keys(candidate):
+    keys = set()
+    if candidate["ids"].get("openalex"):
+        keys.add("wid:" + candidate["ids"]["openalex"])
+    if candidate["ids"].get("doi"):
+        keys.add("doi:" + candidate["ids"]["doi"])
+    keys.add("title:" + fold(candidate.get("title")))
+    return keys
+
+
+def verb_screen_promote(lit_dir, dry_run):
+    """--screen-promote: append reviewed includes to inbox.jsonl."""
+    loaded = _screen_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    _protocol, pool, log = loaded
+    cands = pool["candidates"]
+    view = _screen_view(cands, log)
+    audit = view["audit"]
+    gate_met = audit["audited"] >= audit["need"]
+    papers_dir = Path(lit_dir) / "papers"
+    known = corpus_keys(papers_dir) if papers_dir.exists() else set()
+    queued_refs = {}
+    for entry in read_inbox(lit_dir):
+        if entry.get("_ref") is not None:
+            queued_refs.setdefault(entry_key(entry), entry.get("ref"))
+    new_entries, markers = [], []
+    counts = {"queued": 0, "skipped": 0, "held": 0}
+    for i, c in enumerate(cands):
+        eff = view["effective"][i]
+        if not eff or eff[0] != "include":
+            continue
+        key = c["key"]
+        promotes = [l for l in view["attached"].get(i, [])
+                    if l["event"] == "promote"]
+        keys = _screen_keys(c)
+        hit = sorted(k for k in keys if k in queued_refs)
+        if promotes:
+            print("skip {0}: already promoted {1}".format(
+                key, promotes[-1]["ref"]))
+        elif c.get("promote") == "none":
+            print("skip {0}: promote=none".format(key))
+        elif not c.get("title"):
+            print("skip {0}: no title".format(key))
+        elif eff[1] == "llm" and not gate_met:
+            print("held {0}: llm include awaiting audit ({1}/{2})".format(
+                key, audit["audited"], audit["need"]))
+            counts["held"] += 1
+            continue
+        elif keys & known:
+            print("skip {0}: already captured".format(key))
+        elif hit:
+            ref = queued_refs[hit[0]]
+            print("skip {0}: already queued {1}".format(key, ref))
+            markers.append((c, ref, hit[0], "already_queued"))
+        else:
+            entry = _screen_entry(c, eff[2][-1]["reason"])
+            print("{0} {1}: {2}".format(
+                "would queue" if dry_run else "queued", key, entry["ref"]))
+            new_entries.append(entry)
+            markers.append((c, entry["ref"],
+                            entry_key(dict(entry, _ref=parse_ref(entry["ref"]))),
+                            "queued"))
+            counts["queued"] += 1
+            continue
+        counts["skipped"] += 1
+    if dry_run:
+        print("screen promote: would_queue={0} skipped={1} held={2} "
+              "(dry run)".format(counts["queued"], counts["skipped"],
+                                 counts["held"]))
+        return 0
+    if new_entries:
+        inbox = confined_path(lit_dir, "inbox.jsonl")
+        data = inbox.read_bytes() if inbox.exists() else b""
+        if data and not data.endswith(b"\n"):
+            data += b"\n"
+        data += "".join(json.dumps(e, ensure_ascii=False) + "\n"
+                        for e in new_entries).encode("utf-8")
+        atomic_write_bytes(inbox, data)
+    if markers:
+        seq = log[-1]["seq"] if log else 0
+        events = []
+        for c, ref, ekey, via in markers:
+            seq += 1
+            events.append(_screen_event(seq, "promote", c, ref=ref,
+                                        entry_key=ekey, via=via))
+        _screen_log_append(lit_dir, events)
+    print("screen promote: queued={0} skipped={1} held={2}".format(
+        counts["queued"], counts["skipped"], counts["held"]))
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
