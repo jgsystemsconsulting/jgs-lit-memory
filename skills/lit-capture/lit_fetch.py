@@ -4893,6 +4893,132 @@ def verb_screen(lit_dir, state, limit):
     return 0
 
 
+def _screen_snapshot(candidate):
+    return {
+        "key": candidate["key"],
+        "ids": {f: candidate["ids"].get(f) for f in CANDIDATE_ID_FIELDS},
+        "members": [{"source": m.get("source"), "native_id": m.get("native_id")}
+                    for m in candidate["members"] if isinstance(m, dict)],
+        "title": candidate.get("title"),
+        "year": candidate.get("year"),
+    }
+
+
+def _screen_event(seq, event, candidate, **fields):
+    line = {"schema_version": 1, "seq": seq, "event": event, "at": now_iso()}
+    line.update(_screen_snapshot(candidate))
+    line.update(fields)
+    return line
+
+
+def _screen_payload_problems(payload):
+    """Top-level FAIL decide problems for a decide payload."""
+    problems = []
+    for k in payload:
+        if k not in SCREEN_PAYLOAD_KEYS:
+            problems.append("unknown key: {0}".format(k))
+    decider = payload.get("decider")
+    if decider not in SCREEN_DECIDERS:
+        problems.append("decider must be human or llm")
+    for field in ("model", "prompt"):
+        value = payload.get(field)
+        if decider == "llm" and (not isinstance(value, str) or not value.strip()):
+            problems.append("{0} must be a non-empty string for llm".format(field))
+        if decider == "human" and field in payload:
+            problems.append("{0} not allowed for human".format(field))
+    decisions = payload.get("decisions")
+    if not isinstance(decisions, list) or not decisions:
+        problems.append("decisions must be a non-empty array")
+    return problems
+
+
+def verb_screen_decide(lit_dir, file_path):
+    """--screen-decide: shared preconditions, payload read, all-or-nothing
+    validation, then prompt file and decide lines."""
+    loaded = _screen_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    _protocol, pool, log = loaded
+    try:
+        with open(file_path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print("error: cannot read payload {0}: {1}".format(file_path, exc),
+              file=sys.stderr)
+        return 1
+    if not isinstance(payload, dict):
+        print("error: cannot read payload {0}: top-level value must be an "
+              "object".format(file_path), file=sys.stderr)
+        return 1
+    cands = pool["candidates"]
+    view = _screen_view(cands, log)
+    first_index = {}
+    for i, c in enumerate(cands):
+        first_index.setdefault(c["key"], i)
+    failures = ["FAIL decide: " + p for p in _screen_payload_problems(payload)]
+    decisions = payload.get("decisions")
+    targets, seen = [], set()
+    for n, d in enumerate(decisions if isinstance(decisions, list) else []):
+        tag = "FAIL decide[{0}]: ".format(n)
+        if not isinstance(d, dict):
+            failures.append(tag + "decision must be an object")
+            continue
+        for k in d:
+            if k not in SCREEN_DECISION_KEYS:
+                failures.append(tag + "unknown key: {0}".format(k))
+        key = d.get("key")
+        index = first_index.get(key) if isinstance(key, str) else None
+        if index is None:
+            failures.append(tag + "key not in candidates.json: {0}".format(key))
+        if d.get("state") not in SCREEN_STATES:
+            failures.append(tag + "state must be include, exclude, or ambiguous")
+        if not isinstance(d.get("reason"), str) or not d["reason"].strip():
+            failures.append(tag + "reason must be a non-empty string")
+        if isinstance(key, str) and key in seen:
+            failures.append(tag + "duplicate key in payload: {0}".format(key))
+        if isinstance(key, str):
+            seen.add(key)
+        if index is not None and payload.get("decider") == "llm" and any(
+                l["event"] == "decide" and l["decider"] == "human"
+                and l["seq"] not in view["superseded"]
+                for l in view["attached"].get(index, [])):
+            failures.append(tag + "human decision stands: {0}".format(key))
+        targets.append((index, d))
+    if failures:
+        for line in failures:
+            print(line)
+        return 1
+    decider = payload["decider"]
+    sha = None
+    if decider == "llm":
+        data = payload["prompt"].encode("utf-8")
+        sha = hashlib.sha256(data).hexdigest()
+        prompt_path = confined_path(lit_dir, "screen", "prompts", sha + ".txt")
+        if not prompt_path.exists():
+            atomic_write_bytes(prompt_path, data)
+    seq = log[-1]["seq"] if log else 0
+    events, named = [], set()
+    for index, d in targets:
+        sup = sorted(set(
+            [l["seq"] for l in view["attached"].get(index, [])
+             if l["event"] == "decide"]
+            + [l["seq"] for l, _reason, hits in view["conflicts"]
+               if index in hits]))
+        named.update(sup)
+        seq += 1
+        events.append(_screen_event(
+            seq, "decide", cands[index], state=d["state"],
+            reason=d["reason"], decider=decider,
+            model=payload.get("model") if decider == "llm" else None,
+            prompt_sha256=sha, supersedes=sup))
+    _screen_log_append(lit_dir, events)
+    for e in events:
+        print("decided {0}: {1} ({2})".format(e["key"], e["state"], decider))
+    print("screen decide: recorded={0} superseded={1}".format(
+        len(events), len(named)))
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",

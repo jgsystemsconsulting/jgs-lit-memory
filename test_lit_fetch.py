@@ -6032,7 +6032,6 @@ def test_f3_preconditions_helper():
         assert out == "" and rc[1] == pool and rc[2] == []
 
 
-
 def _f3_promote_ev(seq, snap, ref, ekey, via="queued"):
     line = {"schema_version": 1, "seq": seq, "event": "promote",
             "at": "2026-12-13T00:00:00Z"}
@@ -6301,6 +6300,156 @@ def test_f3_screen_candidate_conflict():
         line = _f3_lines(lit, "queue ")[0]
         assert " state=conflict " in line and line.endswith(" decider=human")
 
+
+def _f3_decide(lit, tmp, payload):
+    path = pathlib.Path(tmp) / "payload.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return _f3_call(lit_fetch.verb_screen_decide, lit, str(path))
+
+
+def _f3_human(*decisions):
+    return {"decider": "human", "decisions": [
+        {"key": k, "state": s, "reason": "criterion " + s}
+        for k, s in decisions]}
+
+
+def _f3_llm(*decisions, **kw):
+    return {"decider": "llm", "model": "glm-5.3",
+            "prompt": kw.get("prompt", "Screen against include and exclude."),
+            "decisions": [{"key": k, "state": s, "reason": "llm " + s}
+                          for k, s in decisions]}
+
+
+def _f3_two(lit):
+    return _f3_build(lit, {"crossref": [
+        _f3_rec("crossref", "10.1/a", doi="10.1/a", title="Alpha study one"),
+        _f3_rec("crossref", "10.1/b", doi="10.1/b", title="Beta study two")]})
+
+
+def test_f3_decide_validation():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_two(lit)
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/a", "include")))
+        assert rc == 0, out
+        before = _f2_tree_bytes(lit)
+        one = [{"key": "doi:10.1/b", "state": "include", "reason": "r"}]
+        bad = [
+            ({"decider": "human", "decisions": [
+                {"key": "doi:10.1/zz", "state": "include", "reason": "r"}]},
+             "FAIL decide[0]: key not in candidates.json: doi:10.1/zz"),
+            ({"decider": "human", "decisions": [
+                {"key": "doi:10.1/b", "state": "keep", "reason": "r"}]},
+             "FAIL decide[0]: state must be include, exclude, or ambiguous"),
+            ({"decider": "human", "decisions": [
+                {"key": "doi:10.1/b", "state": "include", "reason": "  "}]},
+             "FAIL decide[0]: reason must be a non-empty string"),
+            ({"decider": "human", "decisions": one + [
+                {"key": "doi:10.1/b", "state": "exclude", "reason": "r"}]},
+             "FAIL decide[1]: duplicate key in payload: doi:10.1/b"),
+            ({"decider": "human", "decisions": [dict(one[0], extra=1)]},
+             "FAIL decide[0]: unknown key: extra"),
+            ({"decider": "human", "reviewer": "a", "decisions": one},
+             "FAIL decide: unknown key: reviewer"),
+            ({"decisions": one}, "FAIL decide: decider must be human or llm"),
+            ({"decider": "robot", "decisions": one},
+             "FAIL decide: decider must be human or llm"),
+            ({"decider": "llm", "model": "m", "decisions": one},
+             "FAIL decide: prompt must be a non-empty string for llm"),
+            ({"decider": "llm", "prompt": "p", "decisions": one},
+             "FAIL decide: model must be a non-empty string for llm"),
+            ({"decider": "human", "prompt": "p", "decisions": one},
+             "FAIL decide: prompt not allowed for human"),
+            ({"decider": "human", "model": "m", "decisions": one},
+             "FAIL decide: model not allowed for human"),
+            ({"decider": "human", "decisions": []},
+             "FAIL decide: decisions must be a non-empty array"),
+            (_f3_llm(("doi:10.1/b", "include"), ("doi:10.1/a", "exclude")),
+             "FAIL decide[1]: human decision stands: doi:10.1/a"),
+        ]
+        for payload, want in bad:
+            rc, out, _ = _f3_decide(lit, tmp, payload)
+            assert rc == 1, (payload, out)
+            assert want in out.splitlines(), (want, out)
+            assert not any(l.startswith("decided ") for l in out.splitlines())
+            assert _f2_tree_bytes(lit) == before, want
+        path = pathlib.Path(tmp) / "broken.json"
+        for text in ("[1, 2]", "{not json"):
+            path.write_text(text, encoding="utf-8")
+            rc, out, err = _f3_call(lit_fetch.verb_screen_decide, lit,
+                                    str(path))
+            assert rc == 1 and out == "" and err.startswith(
+                "error: cannot read payload {0}: ".format(path)), err
+        assert _f2_tree_bytes(lit) == before
+
+
+def test_f3_decide_write():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        pool = _f3_two(lit)
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/a", "include")))
+        assert rc == 0 and out.splitlines() == [
+            "decided doi:10.1/a: include (human)",
+            "screen decide: recorded=1 superseded=0"], out
+        line = _f3_log(lit)[0]
+        cand = pool["candidates"][0]
+        assert list(line) == list(lit_fetch.SCREEN_EVENT_KEYS["decide"])
+        assert (line["schema_version"], line["seq"], line["event"]) == (
+            1, 1, "decide")
+        assert line["ids"] == cand["ids"] and line["members"] == cand["members"]
+        assert (line["key"], line["title"], line["year"]) == (
+            cand["key"], cand["title"], cand["year"])
+        assert (line["state"], line["reason"], line["decider"]) == (
+            "include", "criterion include", "human")
+        assert (line["model"], line["prompt_sha256"], line["supersedes"]) == (
+            None, None, [])
+        prompt = "Screen each record against include and exclude."
+        rc, out, _ = _f3_decide(lit, tmp, _f3_llm(("doi:10.1/b", "exclude"),
+                                                  prompt=prompt))
+        assert out.splitlines() == ["decided doi:10.1/b: exclude (llm)",
+                                    "screen decide: recorded=1 superseded=0"]
+        sha = lit_fetch.hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        prompt_file = lit / "screen" / "prompts" / (sha + ".txt")
+        assert prompt_file.read_bytes() == prompt.encode("utf-8")
+        assert (_f3_log(lit)[1]["prompt_sha256"],
+                _f3_log(lit)[1]["model"]) == (sha, "glm-5.3")
+        rc, out, _ = _f3_decide(lit, tmp, _f3_llm(("doi:10.1/b", "include"),
+                                                  prompt=prompt))
+        assert rc == 0, out
+        assert out.splitlines()[-1] == "screen decide: recorded=1 superseded=1"
+        assert sorted(p.name for p in prompt_file.parent.iterdir()) == [
+            sha + ".txt"]
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/b", "exclude")))
+        assert rc == 0, out
+        assert [l["supersedes"] for l in _f3_log(lit)] == [[], [], [2], [2, 3]]
+        assert [l["seq"] for l in _f3_log(lit)] == [1, 2, 3, 4]
+
+
+def test_f3_decide_resolves_conflicts():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        pool = _f3_two(lit)
+        a = pool["candidates"][0]
+        # candidate conflict: two live human lines that disagree
+        _f3_write_log(lit, [_f3_ev(1, a, "include"), _f3_ev(2, a, "exclude")])
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/a", "include")))
+        assert out.splitlines()[-1] == "screen decide: recorded=1 superseded=2"
+        assert _f3_log(lit)[-1]["supersedes"] == [1, 2]
+        # match conflict naming doi:10.1/b among its matches is superseded
+        pool["candidates"][0]["members"].append(
+            {"source": "openalex", "native_id": "W1"})
+        pool["candidates"][1]["members"].append(
+            {"source": "openalex", "native_id": "W1"})
+        (lit / "candidates.json").write_text(json.dumps(pool),
+                                             encoding="utf-8")
+        snap = _f3_cand("gone", members=[("openalex", "W1")])
+        _f3_write_log(lit, [_f3_ev(1, snap)])
+        rc, out, _ = _f3_decide(lit, tmp, _f3_human(("doi:10.1/b", "exclude")))
+        assert rc == 0, out
+        assert _f3_log(lit)[-1]["supersedes"] == [1]
+        assert _f3_lines(lit, "screen conflicts") == ["screen conflicts: 0"]
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -6474,6 +6623,9 @@ CHECKS = [
     test_f3_screen_stale_notes,
     test_f3_screen_read_only,
     test_f3_screen_candidate_conflict,
+    test_f3_decide_validation,
+    test_f3_decide_write,
+    test_f3_decide_resolves_conflicts,
 ]
 
 
