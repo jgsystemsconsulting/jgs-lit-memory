@@ -4981,7 +4981,9 @@ def verb_screen_decide(lit_dir, file_path):
         if index is not None and payload.get("decider") == "llm" and any(
                 l["event"] == "decide" and l["decider"] == "human"
                 and l["seq"] not in view["superseded"]
-                for l in view["attached"].get(index, [])):
+                for l in view["attached"].get(index, []) + [
+                    l for l, _reason, hits in view["conflicts"]
+                    if index in hits]):
             failures.append(tag + "human decision stands: {0}".format(key))
         targets.append((index, d))
     if failures:

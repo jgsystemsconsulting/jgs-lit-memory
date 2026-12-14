@@ -125,9 +125,13 @@ threshold. Until `audited` reaches `need`, `--screen-promote`
 holds every LLM-tier include.
 
 7. Resolve every conflict with a human decision on the listed
-candidate. A `conflict ` line gives the key. One human decision
-recorded against the current pool key supersedes the disagreeing
-lines.
+candidate. A candidate conflict line gives the key in `candidate=`;
+decide on that key. A match conflict line gives the key in `key=`
+(the stored snapshot key) and the current pool keys in `matches=`;
+decide on one key from `matches=`, never on the `key=` value, which
+`--screen-decide` rejects as not in `candidates.json`. One human
+decision recorded against a current pool key supersedes the
+disagreeing lines.
 
 8. Preview promotion, show every line to the user, get explicit
 confirmation, then promote.

@@ -177,7 +177,11 @@ promote, and licence signal counts, then `wrote <path>`. Each
 candidate in `candidates.json` carries a `promote` class (`wid`,
 `doi`, `title`, or `none`) and an inbox grammar `ref` (a bare W-id,
 `doi:<doi>`, `title:<title>`, or `null`). A candidate with no
-OpenAlex id stays in the pool as unmatched. Screening the pool and promoting reviewed includes into the inbox belong to the lit-screen skill (`--screen`, `--screen-decide`, `--screen-promote`); this skill captures them afterward through the usual verbs. `--search` and `--candidates` write no inbox entries.
+OpenAlex id stays in the pool as unmatched. Screening the pool and
+promoting reviewed includes into the inbox belong to the lit-screen
+skill (`--screen`, `--screen-decide`, `--screen-promote`); this
+skill captures them afterward through the usual verbs. `--search`
+and `--candidates` write no inbox entries.
 
 ## When OpenAlex is unavailable
 

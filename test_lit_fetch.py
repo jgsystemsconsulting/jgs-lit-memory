@@ -6428,6 +6428,29 @@ def test_f3_decide_write():
         assert [l["seq"] for l in _f3_log(lit)] == [1, 2, 3, 4]
 
 
+def test_f3_llm_guard_match_conflict():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        pool = _f3_two(lit)
+        for cand in pool["candidates"]:
+            cand["members"].append({"source": "openalex", "native_id": "W1"})
+        (lit / "candidates.json").write_text(json.dumps(pool),
+                                             encoding="utf-8")
+        snap = _f3_cand("gone", members=[("openalex", "W1")])
+        _f3_write_log(lit, [_f3_ev(1, snap)])
+        before = _f2_tree_bytes(lit)
+        rc, out, _ = _f3_decide(lit, tmp,
+                                _f3_llm(("doi:10.1/a", "exclude")))
+        assert rc == 1, out
+        assert out.splitlines() == [
+            "FAIL decide[0]: human decision stands: doi:10.1/a"], out
+        assert _f2_tree_bytes(lit) == before
+        rc, out, _ = _f3_decide(lit, tmp,
+                                _f3_human(("doi:10.1/a", "exclude")))
+        assert rc == 0, out
+        assert _f3_log(lit)[-1]["supersedes"] == [1]
+
+
 def test_f3_decide_resolves_conflicts():
     with tempfile.TemporaryDirectory() as tmp:
         lit = pathlib.Path(tmp) / ".lit"
@@ -6990,6 +7013,7 @@ CHECKS = [
     test_f3_screen_candidate_conflict,
     test_f3_decide_validation,
     test_f3_decide_write,
+    test_f3_llm_guard_match_conflict,
     test_f3_decide_resolves_conflicts,
     test_f3_promote_entries,
     test_f3_promote_refusals,
