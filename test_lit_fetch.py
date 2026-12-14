@@ -7542,6 +7542,8 @@ def test_f5_recall_join_ladder():
     view = lit_fetch._screen_view(cands, log)
     states = scorer.cell_states(cands, log)
     hits = scorer.seed_hits(seeds, cands, doi_map)
+    assert states == ["include", "include", "include", "exclude"], states
+    assert [h["joined"] for h in hits] == [True, True, True, True], hits
     resp = scorer.responses(seeds, cands, [], view,
                             {"id": "openalex_topics", "boundary": ["T10020"]},
                             doi_map)
@@ -7662,6 +7664,130 @@ def test_f5_agreement_na_structural():
                             {"id": "openalex_topics", "boundary": []}, {})
     assert resp["agreement"] == (1, 2), resp
     assert resp["audit_counts"] == (1, 2)
+
+
+def test_f5_cutoff_50_completeness():
+    scorer = _f5_score()
+    assert scorer.completeness(100, 50) == ("complete", 50)
+    assert scorer.completeness(100, 49) == ("incomplete", 50)
+    assert scorer.completeness(40, 40) == ("complete", 40)
+    assert scorer.completeness(40, 39) == ("incomplete", 40)
+    assert scorer.completeness(0, 0) == ("complete", 0)
+
+
+def test_f5_main_effects_signed_contrasts():
+    scorer = _f5_score()
+    base = {cell: {"recall_candidates": 0.0, "recall_captured": 0.0,
+                   "precision": 0.0, "coverage": None, "agreement": None}
+            for cell in scorer.CELLS}
+    for cell in ("C5", "C6", "C7", "C8"):
+        base[cell]["recall_captured"] = 1.0
+    effects = scorer.main_effects(base)
+    a = effects["A"]["recall_captured"]
+    assert a["plus_cells"] == ["C5", "C6", "C7", "C8"]
+    assert a["minus_cells"] == ["C1", "C2", "C3", "C4"]
+    assert a["plus"] == 1.0 and a["minus"] == 0.0 and a["effect"] == 1.0
+    b = effects["B"]["recall_captured"]
+    assert b["plus"] == 0.5 and b["minus"] == 0.5 and b["effect"] == 0.0
+    c = effects["C"]["recall_captured"]
+    assert c["effect"] == 0.0
+    d = effects["D"]["recall_captured"]
+    assert d["effect"] == 0.0
+    lines, failed = scorer.evaluate_thresholds(base, {"precision": "RECORD_ONLY"})
+    assert failed is False
+    text = "\n".join(lines)
+    # Ponytail: alias block reconciled to landed f8642ff scorer (signed
+    # AB = -CD etc.); brief pin predates canonical-generator fix.
+    assert ("aliasing: resolution IV (I = -ABCD); main effects clean of "
+            "two-factor interactions; two-factor aliases AB = -CD, "
+            "AC = -BD, AD = -BC") in text
+    for pair in ("AB=", "AC=", "AD=", "BC=", "BD=", "CD="):
+        assert pair not in text.replace("AB = -CD", "").replace(
+            "AC = -BD", "").replace("AD = -BC", ""), pair
+
+
+def test_f5_win_rule_guard_vacuous_record_only():
+    scorer = _f5_score()
+    values = {}
+    for cell in scorer.CELLS:
+        recall = 1.0 if scorer.CELLS[cell]["A"] == 1 else 0.0
+        values[cell] = {"recall_candidates": recall,
+                        "recall_captured": recall,
+                        "precision": 0.2 if scorer.CELLS[cell]["A"] == 1 else 0.9,
+                        "coverage": None, "agreement": None}
+    lines, failed = scorer.evaluate_thresholds(
+        values, {"precision": "RECORD_ONLY", "recall_captured": "RECORD_ONLY"})
+    assert failed is False
+    assert lines[0] == ("thresholds: RECORD_ONLY (no numeric threshold "
+                        "binds a verdict; guard vacuous)")
+    assert any(line == "win A: direction plus effect=1.0000 guard=vacuous"
+               for line in lines), lines
+    lines, failed = scorer.evaluate_thresholds(values, {"precision": 0.5})
+    assert failed is True
+    assert any(line == ("win A: suppressed (numeric guard violated in "
+                        "plus cells)") for line in lines), lines
+
+
+def test_f5_scorer_readonly():
+    scorer = _f5_score()
+    import hashlib
+
+    def digests(root):
+        out = {}
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                out[str(path.relative_to(root))] = hashlib.sha256(
+                    path.read_bytes()).hexdigest()
+        return out
+
+    def raising_http(url, timeout=lit_fetch.TIMEOUT, headers=None):
+        raise AssertionError("scorer must not call http_get: " + str(url))
+
+    prev = lit_fetch.http_get
+    lit_fetch.http_get = raising_http
+    try:
+        import importlib.util
+        path = (pathlib.Path(__file__).resolve().parent
+                / "pilots" / "qkd-doe" / "test_doe_score.py")
+        spec = importlib.util.spec_from_file_location(
+            "doe_pilot_test", str(path))
+        pilot_test = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pilot_test)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pilot_test.build_tree(pathlib.Path(tmp))
+            before = digests(root)
+            code, out, err = pilot_test._run_main(
+                ["doe_score.py", str(root)])
+            assert code == 0, (code, out, err)
+            assert digests(root) == before
+    finally:
+        lit_fetch.http_get = prev
+
+
+def test_f5_doe_cell_knobs():
+    scorer = _f5_score()
+    pilot_obj = _f5_pilot_obj()
+    c1 = scorer.cell_knobs("C1", pilot_obj)
+    assert (c1["method"], c1["reporting_standard"], c1["logic"]) == (
+        "systematic_review", "PRISMA_2020", "focused_question")
+    assert c1["sources_ids"] == ["openalex"]
+    assert c1["boundary"] == ["T10020"] and c1["depth"] == "llm-audit"
+    assert c1["sources_list"][0]["id"] == "openalex"
+    assert c1["sources_list"][0]["bias_note"]
+    c8 = scorer.cell_knobs("C8", pilot_obj)
+    assert (c8["method"], c8["reporting_standard"], c8["logic"]) == (
+        "scoping_review", "PRISMA_ScR", "evidence_map")
+    assert c8["sources_ids"] == ["openalex", "crossref", "europepmc", "arxiv"]
+    assert c8["boundary"] == [] and c8["depth"] == "human"
+    for cell in scorer.CELLS:
+        knob = scorer.cell_knobs(cell, pilot_obj)
+        # Ponytail: signed generator D = -ABC (landed f8642ff); brief
+        # pin knob["D"] == A*B*C predates canonical-sign fix.
+        assert knob["D"] == -knob["A"] * knob["B"] * knob["C"], cell
+        if knob["C"] == -1:
+            assert knob["boundary"] == ["T10020"], cell
+        else:
+            assert knob["boundary"] == [], cell
 
 
 CHECKS = [
@@ -7871,6 +7997,11 @@ CHECKS = [
     test_f5_coverage_empty_boundary_record_no_score,
     test_f5_circularity_notrun_verbatim,
     test_f5_agreement_na_structural,
+    test_f5_cutoff_50_completeness,
+    test_f5_main_effects_signed_contrasts,
+    test_f5_win_rule_guard_vacuous_record_only,
+    test_f5_scorer_readonly,
+    test_f5_doe_cell_knobs,
 ]
 
 
