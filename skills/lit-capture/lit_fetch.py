@@ -5420,6 +5420,118 @@ def _scheme_view(protocol, papers, log):
            "by_paper": by_paper}
 
 
+def _scheme_source_token(paper):
+    src = paper.get("source")
+    return src if isinstance(src, str) and src else "(none)"
+
+
+def _scheme_basis_lines(protocol, papers, view):
+    """Boundary, basis, by-source and circularity lines (spec honesty block)."""
+    scheme = protocol.get("scheme") or {}
+    scheme_id = scheme.get("id")
+    boundary = scheme.get("boundary") or []
+    if scheme_id == "openalex_topics":
+        boundary_line = "scheme boundary: size={0} empty={1} " \
+            "topic-filter=primary_topic.id".format(
+                len(boundary), "true" if not boundary else "false")
+        filtered = bool(boundary)
+    else:
+        boundary_line = "scheme boundary: size=0 empty=true topic-filter=none"
+        filtered = False
+    basis_line = "scheme basis: scheme_id={0} filtered-source={1} " \
+        "filtered-by={2} unfiltered-sources=stored-source-values".format(
+            scheme_id,
+            "openalex" if filtered else "none",
+            "boundary-at-search" if filtered else "none")
+    counts = {}
+    for paper in papers:
+        token = _scheme_source_token(paper)
+        seg = counts.setdefault(token, {"in": 0, "out": 0, "unknown": 0,
+                                   "conflict": 0})
+        seg[view["facets"][paper["id"]][0]] += 1
+    segments = []
+    for token in sorted(counts):
+        seg = counts[token]
+        text = "{0}: in={1} out={2} unknown={3}".format(
+            token, seg["in"], seg["out"], seg["unknown"])
+        if scheme_id == "user_taxonomy" and seg["conflict"]:
+            text += " conflict={0}".format(seg["conflict"])
+        segments.append(text)
+    by_source = "scheme by-source: " + "; ".join(segments)
+    if scheme_id == "user_taxonomy":
+        circularity = "scheme circularity: NOT_RUN user_taxonomy-no-boundary; " \
+            "labels recorded judgments"
+    elif filtered:
+        circularity = "scheme circularity: NOT_RUN " \
+            "boundary_pre_filters_openalex_pool; no corpus-wide purity claimed"
+    else:
+        circularity = "scheme circularity: NOT_RUN no-boundary-in-search; " \
+            "no corpus-wide purity claimed"
+    return [boundary_line, basis_line, by_source, circularity]
+
+
+def _scheme_queue_line(scheme_id, paper, view):
+    pid = paper["id"]
+    facet, detail = view["facets"][pid]
+    if scheme_id == "user_taxonomy":
+        labels = detail.get("labels")
+        return "assign {0} facet={1} labels={2} decider={3} reason={4}".format(
+            pid, facet,
+            _sj(labels) if labels is not None else "null",
+            detail.get("decider") or "null",
+            _sj(detail["reason"]) if detail.get("reason") else "null")
+    return "assign {0} facet={1} topic={2} name={3} source={4}".format(
+        pid, facet, _sj(detail.get("topic")), _sj(detail.get("name")),
+        _scheme_source_token(paper))
+
+
+def verb_scheme(lit_dir, state, limit):
+    """--scheme: read-only facet queue, counts, basis and orphans."""
+    loaded = _scheme_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    protocol, paper_map, log = loaded
+    papers = [paper_map[pid] for pid in sorted(paper_map)]
+    scheme_id = (protocol.get("scheme") or {}).get("id")
+    view = _scheme_view(protocol, papers, log)
+    print("scheme: {0}".format(scheme_id))
+    for line in _scheme_basis_lines(protocol, papers, view):
+        print(line)
+    facet_counts = {"in": 0, "out": 0, "unknown": 0, "conflict": 0}
+    for facet, _detail in view["facets"].values():
+        facet_counts[facet] += 1
+    print("scheme facets: papers={0} in={1} out={2} unknown={3} "
+          "conflict={4}".format(len(papers), facet_counts["in"],
+                              facet_counts["out"],
+                              facet_counts["unknown"],
+                              facet_counts["conflict"]))
+    print("scheme orphans: {0}".format(len(view["orphans"])))
+    if state == "all":
+        chosen = [p["id"] for p in papers]
+    elif state == "audit":
+        chosen = list(view["audit_pending"])
+    else:
+        chosen = [p["id"] for p in papers
+                  if view["facets"][p["id"]][0] == state]
+    queue = [_scheme_queue_line(scheme_id, paper_map[pid], view)
+             for pid in chosen]
+    _screen_print_block("queue", queue, limit)
+    orphans = ["orphan seq={0} paper_id={1} labels={2}".format(
+        l["seq"], l["paper_id"], _sj(l["labels"]))
+        for l in view["orphans"]]
+    _screen_print_block("orphan", orphans, limit)
+    conflicts = []
+    for pid in view["conflicts"]:
+        eff = _scheme_effective(view["by_paper"].get(pid, []),
+                              view["superseded"])
+        tier = eff[2] if eff else []
+        conflicts.append("conflict paper_id={0} seqs={1} deciders={2}".format(
+            pid, ",".join(str(l["seq"]) for l in tier),
+            ",".join(l["decider"] for l in tier)))
+    _screen_print_block("conflict", conflicts, limit)
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",

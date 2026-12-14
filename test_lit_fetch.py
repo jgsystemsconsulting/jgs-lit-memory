@@ -7035,6 +7035,93 @@ def test_f4_preconditions_failures():
         assert code is None and out.startswith("FAIL scheme: line 1: "), out
 
 
+def _f4_tree(lit):
+    return _f2_tree_bytes(lit)
+
+
+def test_f4_scheme_openalex_output():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol())
+        _f4_write_papers(lit, [
+            _f4_paper("W1"),
+            _f4_paper("W2", topic=F4_OUT_TOPIC, name="Elsewhere"),
+            _f4_paper("W3", topic=None),
+            _f4_paper("LOCAL-abc", topic=None, source="LOCAL"),
+        ])
+        before = _f4_tree(lit)
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "unknown", 50)
+        lines = out.splitlines()
+        assert code == 0
+        assert lines[0] == "scheme: openalex_topics", lines
+        assert "scheme boundary: size=1 empty=false topic-filter=primary_topic.id" in lines
+        assert "scheme basis: scheme_id=openalex_topics filtered-source=openalex filtered-by=boundary-at-search unfiltered-sources=stored-source-values" in lines
+        assert "scheme by-source: LOCAL: in=0 out=0 unknown=1; openalex: in=1 out=1 unknown=1" in lines, lines
+        assert "scheme circularity: NOT_RUN boundary_pre_filters_openalex_pool; no corpus-wide purity claimed" in lines
+        assert "scheme facets: papers=4 in=1 out=1 unknown=2 conflict=0" in lines
+        assert "scheme orphans: 0" in lines
+        assert 'assign LOCAL-abc facet=unknown topic=null name=null source=LOCAL' in lines
+        assert 'assign W3 facet=unknown topic=null name=null source=openalex' in lines
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "in", 50)
+        assert 'assign W1 facet=in topic="T10448" name="Quantum Cryptography" source=openalex' in out.splitlines(), out
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "audit", 50)
+        assert code == 0 and "assign W" not in out, out
+        assert _f4_tree(lit) == before
+
+
+def test_f4_scheme_empty_boundary_basis():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(boundary=()))
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "all", 50)
+        lines = out.splitlines()
+        assert code == 0
+        assert "scheme boundary: size=0 empty=true topic-filter=primary_topic.id" in lines
+        assert "filtered-source=none filtered-by=none" in out
+        assert "scheme circularity: NOT_RUN no-boundary-in-search; no corpus-wide purity claimed" in lines
+        assert "scheme facets: papers=1 in=0 out=0 unknown=1 conflict=0" in lines
+        assert 'assign W1 facet=unknown topic="T10448"' in out.splitlines()[7]
+
+
+def test_f4_scheme_user_taxonomy_output():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1"), _f4_paper("W2"),
+                       _f4_paper("W3")])
+        prompt_text = "Assign papers to declared labels."
+        sha = lit_fetch.hashlib.sha256(
+            prompt_text.encode("utf-8")).hexdigest()
+        prompt_path = lit / "scheme" / "prompts" / (sha + ".txt")
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_text(prompt_text, encoding="utf-8")
+        ev1 = _f4_ev(1, "W1", labels=["Field trial"])
+        ev2 = _f4_ev(2, "W2", labels=[])
+        ev3 = _f4_ev(3, "W3", labels=["Theory"], decider="llm")
+        ev4 = _f4_ev(4, "W3", labels=["Field trial"], decider="llm")
+        ev3["prompt_sha256"] = sha
+        ev4["prompt_sha256"] = sha
+        _f4_write_log(lit, [ev1, ev2, ev3, ev4])
+        before = _f4_tree(lit)
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "all", 50)
+        lines = out.splitlines()
+        assert code == 0
+        assert lines[0] == "scheme: user_taxonomy"
+        assert "scheme boundary: size=0 empty=true topic-filter=none" in lines
+        assert "scheme circularity: NOT_RUN user_taxonomy-no-boundary; labels recorded judgments" in lines
+        assert "scheme by-source: openalex: in=1 out=1 unknown=0 conflict=1" in lines, lines
+        assert "scheme facets: papers=3 in=1 out=1 unknown=0 conflict=1" in lines
+        assert 'assign W1 facet=in labels=["Field trial"] decider=human reason="fits the declared labels"' in lines
+        assert 'assign W2 facet=out labels=[] decider=human reason="fits the declared labels"' in lines
+        assert 'assign W3 facet=conflict labels=null decider=null reason=null' in lines
+        assert "conflict paper_id=W3 seqs=3,4 deciders=llm,llm" in lines
+        code, out = _f4_call(lit_fetch.verb_scheme, lit, "audit", 50)
+        assert any(l.startswith('assign W3 facet=conflict') for l in out.splitlines()[7:])
+        assert _f4_tree(lit) == before
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -7224,6 +7311,9 @@ CHECKS = [
     test_f4_derive_openalex_facets,
     test_f4_derive_user_taxonomy_effective,
     test_f4_preconditions_failures,
+    test_f4_scheme_openalex_output,
+    test_f4_scheme_empty_boundary_basis,
+    test_f4_scheme_user_taxonomy_output,
 ]
 
 
