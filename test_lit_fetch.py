@@ -7286,6 +7286,63 @@ def test_f4_assign_refusals_and_human_stands():
         assert _f4_tree(lit) == before
 
 
+def test_f4_scheme_check_user_taxonomy():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1"), _f4_paper("W2"),
+                              _f4_paper("W3")])
+        prompt_text = "Assign papers to declared labels."
+        sha = lit_fetch.hashlib.sha256(
+            prompt_text.encode("utf-8")).hexdigest()
+        prompt_path = lit / "scheme" / "prompts" / (sha + ".txt")
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_text(prompt_text, encoding="utf-8")
+        ev1 = _f4_ev(1, "W1", labels=["Field trial"])
+        ev2 = _f4_ev(2, "W2", labels=["Theory"], decider="llm")
+        ev2["prompt_sha256"] = sha
+        ev3 = _f4_ev(3, "W9", labels=["Theory"])
+        _f4_write_log(lit, [ev1, ev2, ev3])
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        assert code == 1, out
+        assert "FAIL scheme: orphan seq=3 paper_id=W9" in out.splitlines()
+        path = lit / "scheme" / "assignments.jsonl"
+        kept = path.read_text(encoding="utf-8").splitlines()[:2]
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        assert code == 0, out
+        lines = out.splitlines()
+        assert "scheme check: OK papers=3 stored=2 unknown=1 orphans=0" in lines
+        assert "audit: llm=1 unaudited=1" in lines
+        ev1 = _f4_ev(1, "W1", labels=["Theory"], decider="llm")
+        ev2 = _f4_ev(2, "W1", labels=["Field trial"], decider="llm")
+        ev1["prompt_sha256"] = sha
+        ev2["prompt_sha256"] = sha
+        _f4_write_log(lit, [ev1, ev2])
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        assert code == 1, out
+        assert "FAIL scheme: conflict on W1" in out.splitlines()
+
+
+def test_f4_scheme_check_openalex_basis():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol())
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        before = _f4_tree(lit)
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        lines = out.splitlines()
+        assert code == 0, out
+        assert "scheme circularity: NOT_RUN boundary_pre_filters_openalex_pool; no corpus-wide purity claimed" in lines
+        assert lines[-1] == "scheme check: OK derived=openalex_topics stored=0"
+        assert _f4_tree(lit) == before
+        # stale store line with labels under openalex fails load validation
+        _f4_write_log(lit, [_f4_ev(1, "W1", labels=["Theory"])])
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        assert code == 1 and out.startswith("FAIL scheme: line 1: "), out
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -7482,6 +7539,8 @@ CHECKS = [
     test_f4_assign_happy_and_canonical,
     test_f4_assign_validation_failures,
     test_f4_assign_refusals_and_human_stands,
+    test_f4_scheme_check_user_taxonomy,
+    test_f4_scheme_check_openalex_basis,
 ]
 
 

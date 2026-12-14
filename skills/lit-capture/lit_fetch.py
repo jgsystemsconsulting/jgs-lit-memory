@@ -5659,6 +5659,45 @@ def verb_scheme_assign(lit_dir, file_path):
         len(events), len(named)))
     return 0
 
+
+def verb_scheme_check(lit_dir):
+    """--scheme-check: read-only FAIL-line validator over store and derivation."""
+    loaded = _scheme_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    protocol, paper_map, log = loaded
+    papers = [paper_map[pid] for pid in sorted(paper_map)]
+    scheme_id = (protocol.get("scheme") or {}).get("id")
+    view = _scheme_view(protocol, papers, log)
+    if scheme_id == "openalex_topics":
+        for line in _scheme_basis_lines(protocol, papers, view):
+            print(line)
+        print("scheme check: OK derived=openalex_topics stored=0")
+        return 0
+    problems = []
+    for pid in view["conflicts"]:
+        problems.append("FAIL scheme: conflict on {0}".format(pid))
+    for line in view["orphans"]:
+        problems.append("FAIL scheme: orphan seq={0} paper_id={1}".format(
+            line["seq"], line["paper_id"]))
+    if problems:
+        for line in problems:
+            print(line)
+        return 1
+    unknown = sum(1 for facet, _d in view["facets"].values()
+                  if facet == "unknown")
+    print("scheme check: OK papers={0} stored={1} unknown={2} "
+          "orphans=0".format(len(papers), len(log), unknown))
+    llm_papers = set()
+    for lines in view["by_paper"].values():
+        if any(l["decider"] == "llm" for l in lines):
+            llm_papers.update(l["paper_id"] for l in lines)
+    if llm_papers:
+        print("audit: llm={0} unaudited={1}".format(
+            len(llm_papers), len(view["audit_pending"])))
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",
