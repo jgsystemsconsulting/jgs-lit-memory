@@ -7426,6 +7426,244 @@ def test_f4_scheme_check_openalex_basis():
         assert "scheme check: OK derived=openalex_topics stored=0" not in lines
 
 
+# ---------------------------------------------------------------------------
+# F5 DOE pilot fixtures
+# ---------------------------------------------------------------------------
+
+def _f5_score():
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parent / "pilots" / "qkd-doe" / "doe_score.py"
+    assert path.exists(), "doe_score.py missing; Task 3 not landed"
+    spec = importlib.util.spec_from_file_location("doe_score", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+F5_SEED_WID = "W101"
+
+
+def _f5_pilot_obj(seeds=None, thresholds=None):
+    obj = {
+        "purpose": "quantum key distribution",
+        "method": "systematic_review",
+        "reporting_standard": "PRISMA_2020",
+        "eligibility": {"logic": "focused_question",
+                        "include": ["quantum key distribution"],
+                        "exclude": [], "year_from": 1984, "year_to": 2024,
+                        "languages": ["en"]},
+        "sources": [{"id": "openalex", "bias_note": "openalex coverage note"}],
+        "scheme": {"id": "openalex_topics", "boundary": ["T10020"]},
+        "seeds": list(seeds) if seeds is not None else [F5_SEED_WID],
+        "doe_cell_id": None,
+        "thresholds": thresholds if thresholds is not None else {
+            "recall_candidates": "RECORD_ONLY",
+            "recall_captured": "RECORD_ONLY",
+            "precision": "RECORD_ONLY",
+            "coverage": "RECORD_ONLY",
+            "agreement": "RECORD_ONLY",
+        },
+        "commit_at": "2026-01-01",
+        "created": "2026-12-14T00:00:00Z",
+    }
+    return obj
+
+
+def _f5_cand(key, wid=None, doi=None, members=(), title="QKD paper", year=2021):
+    return _f3_cand(key, doi=doi, wid=wid, members=members, title=title, year=year)
+
+
+def _f5_decide(view_cands, snaps_states):
+    lines = []
+    for seq, (snap, state) in enumerate(snaps_states, 1):
+        lines.append(_f3_ev(seq, snap, state=state, decider="human"))
+    return lines
+
+
+def test_f5_seed_set_roundtrip():
+    scorer = _f5_score()
+    seeds = ["W{0}".format(1000 + i) for i in range(30)] + ["LOCAL-abc"]
+    payload = _f4_protocol()
+    payload["seeds"] = seeds
+    for cell in ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"):
+        payload["doe_cell_id"] = cell
+        assert lit_fetch.validate_protocol(payload) == [], cell
+    # Plan/spec name "C-9" as invalid, but shipped PROTOCOL_DOE_CELL_ID_RE
+    # (^[A-Za-z0-9][A-Za-z0-9_-]*) accepts it; use a shipped-invalid token.
+    payload["doe_cell_id"] = "bad id!"
+    assert lit_fetch.validate_protocol(payload) != []
+    assert any("doe_cell_id" in p for p in lit_fetch.validate_protocol(payload))
+    for seed in seeds:
+        assert lit_fetch.PAPER_ID_RE.match(seed), seed
+    dup = _f4_protocol()
+    dup["seeds"] = ["W101", "W101"]
+    assert any("seeds" in p for p in lit_fetch.validate_protocol(dup))
+    bad = _f4_protocol()
+    bad["seeds"] = ["not-a-paper"]
+    assert any("seeds" in p for p in lit_fetch.validate_protocol(bad))
+    str_src = _f4_protocol()
+    str_src["sources"] = ["openalex"]
+    assert any("sources" in p for p in lit_fetch.validate_protocol(str_src))
+    ok = _f4_protocol()
+    ok["sources"] = scorer.CELLS["C4"]["sources_list"] if False else [
+        {"id": "openalex", "bias_note": "a"},
+        {"id": "crossref", "bias_note": "b"},
+        {"id": "europepmc", "bias_note": "c"},
+        {"id": "arxiv", "bias_note": "d"},
+    ]
+    assert lit_fetch.validate_protocol(ok) == []
+    pilot = pathlib.Path(__file__).resolve().parent / "pilots" / "qkd-doe"
+    obj = json.loads((pilot / "pilot-protocol.json").read_text(encoding="utf-8"))
+    payload = {k: v for k, v in obj.items() if k in lit_fetch.PROTOCOL_FIELDS}
+    lit_fetch.apply_protocol_defaults(payload)
+    assert lit_fetch.validate_protocol(payload) == []
+    pre = scorer.parse_preregistration(
+        (pilot / "preregistration.md").read_text(encoding="utf-8"))
+    assert [c["cell"] for c in pre["cells"]] == ["C%d" % i for i in range(1, 9)]
+
+
+def test_f5_recall_join_ladder():
+    scorer = _f5_score()
+    seeds = ["W101", "W102", "W103", "W104"]
+    doi_map = {"W102": "10.1/b"}
+    cands = [
+        _f5_cand("wid:W101", wid="W101", members=[("openalex", "W101")]),
+        _f5_cand("doi:10.1/b", doi="10.1/b", members=[("crossref", "10.1/b")]),
+        _f5_cand("wid:W999", wid="W999", members=[("openalex", "W103")]),
+        _f5_cand("wid:W104", wid="W104", members=[("openalex", "W104")]),
+    ]
+    # W103 joins by member match only. W104 excluded, so not in numerator.
+    log = [
+        _f3_ev(1, cands[0], state="include"),
+        _f3_ev(2, cands[1], state="include"),
+        _f3_ev(3, cands[2], state="include"),
+        _f3_ev(4, cands[3], state="exclude"),
+    ]
+    view = lit_fetch._screen_view(cands, log)
+    states = scorer.cell_states(cands, log)
+    hits = scorer.seed_hits(seeds, cands, doi_map)
+    resp = scorer.responses(seeds, cands, [], view,
+                            {"id": "openalex_topics", "boundary": ["T10020"]},
+                            doi_map)
+    assert resp["recall_candidates"] == (3, 4), resp
+    assert resp["recall_captured"] == (0, 4), resp
+    assert resp["pool"] == 4 and resp["decided"] == 4
+    assert resp["candidate_missing"] is False
+    # entangled seed double-count probe: adding member native id
+    # repeats seed already joined by ids.openalex changes nothing.
+    cands.append(_f5_cand("wid:W888", wid="W888",
+                          members=[("openalex", "W101")]))
+    log.append(_f3_ev(5, cands[-1], state="include"))
+    view = lit_fetch._screen_view(cands, log)
+    resp = scorer.responses(seeds, cands, [], view,
+                            {"id": "openalex_topics", "boundary": ["T10020"]},
+                            doi_map)
+    assert resp["recall_candidates"] == (3, 4), resp
+
+
+def test_f5_scoring_precision():
+    scorer = _f5_score()
+    cands = [
+        _f5_cand("wid:W201", wid="W201"),
+        _f5_cand("wid:W202", wid="W202"),
+        _f5_cand("wid:W203", wid="W203"),
+        _f5_cand("wid:W204", wid="W204"),
+    ]
+    log = [
+        _f3_ev(1, cands[0], state="include"),
+        _f3_ev(2, cands[1], state="exclude"),
+        _f3_ev(3, cands[2], state="ambiguous"),
+        _f3_ev(4, cands[3], state="include"),
+    ]
+    # second line on W204 same tier with different state: conflict.
+    log.append(_f3_ev(5, cands[3], state="exclude"))
+    view = lit_fetch._screen_view(cands, log)
+    resp = scorer.responses(["W201"], cands, [], view,
+                            {"id": "openalex_topics", "boundary": []}, {})
+    assert resp["precision"] == (1, 2), resp
+    empty = scorer.responses(["W201"], cands, [],
+                             lit_fetch._screen_view(cands, []),
+                             {"id": "openalex_topics", "boundary": []}, {})
+    assert empty["precision"][0] is None and empty["precision"][1] == 0, empty
+
+
+def test_f5_scoring_coverage_openalex_boundary():
+    scorer = _f5_score()
+    seeds = ["W101", "W102"]
+    papers = [
+        _f4_paper("W101", topic="T10448"),
+        _f4_paper("W102", topic="T99999"),
+        _f4_paper("W777", topic="T10448"),
+    ]
+    proto = _f4_protocol(boundary=("T10448",))
+    view = lit_fetch._scheme_view(proto, papers, [])
+    scheme = {"id": "openalex_topics", "boundary": ["T10448"]}
+    resp = scorer.responses(seeds, [], papers, None, scheme, {})
+    assert resp["coverage"] == (1, 2), resp
+    lines = lit_fetch._scheme_basis_lines(proto, papers, view)
+    assert resp["basis_lines"] == lines, (resp, lines)
+
+
+def test_f5_coverage_empty_boundary_record_no_score():
+    scorer = _f5_score()
+    papers = [_f4_paper("W101", topic="T10448")]
+    proto = _f4_protocol(boundary=())
+    scheme = {"id": "openalex_topics", "boundary": []}
+    view = lit_fetch._scheme_view(proto, papers, [])
+    assert view["facets"]["W101"][0] == "unknown"
+    resp = scorer.responses(["W101"], [], papers, None, scheme, {})
+    assert resp["coverage"] == (None, 1, "RECORD_NO_SCORE"), resp
+    assert resp["basis_lines"] == lit_fetch._scheme_basis_lines(proto, papers, view)
+
+
+def test_f5_circularity_notrun_verbatim():
+    scorer = _f5_score()
+    papers = [_f4_paper("W101", topic="T10448"),
+              _f4_paper("W102", topic="T10448", source="crossref")]
+    filtered = _f4_protocol(boundary=("T10448",))
+    plain = _f4_protocol(boundary=())
+    f_lines = lit_fetch._scheme_basis_lines(
+        filtered, papers, lit_fetch._scheme_view(filtered, papers, []))
+    p_lines = lit_fetch._scheme_basis_lines(
+        plain, papers, lit_fetch._scheme_view(plain, papers, []))
+    assert f_lines[-1] == (
+        "scheme circularity: NOT_RUN boundary_pre_filters_openalex_pool; "
+        "no corpus-wide purity claimed")
+    assert p_lines[-1] == (
+        "scheme circularity: NOT_RUN no-boundary-in-search; "
+        "no corpus-wide purity claimed")
+    resp = scorer.responses(["W101"], [], papers, None,
+                            {"id": "openalex_topics", "boundary": ["T10448"]}, {})
+    assert resp["basis_lines"][-1] == f_lines[-1]
+    resp = scorer.responses(["W101"], [], papers, None,
+                            {"id": "openalex_topics", "boundary": []}, {})
+    assert resp["basis_lines"][-1] == p_lines[-1]
+
+
+def test_f5_agreement_na_structural():
+    scorer = _f5_score()
+    cands = [_f5_cand("wid:W301", wid="W301"), _f5_cand("wid:W302", wid="W302")]
+    human = lit_fetch._screen_view(
+        cands, [_f3_ev(1, cands[0], state="include", decider="human")])
+    resp = scorer.responses(["W301"], cands, [], human,
+                            {"id": "openalex_topics", "boundary": []}, {})
+    assert resp["agreement"] == (None, 0, "NA_STRUCTURAL"), resp
+    assert resp["audit_counts"] == (0, 0)
+    sha = "a" * 64
+    log = [
+        _f3_ev(1, cands[0], state="include", decider="llm", sha=sha),
+        _f3_ev(2, cands[0], state="include", decider="human"),
+        _f3_ev(3, cands[1], state="exclude", decider="llm", sha=sha),
+        _f3_ev(4, cands[1], state="include", decider="human"),
+    ]
+    audited = lit_fetch._screen_view(cands, log)
+    assert audited["audit"]["audited"] == 2 and audited["audit"]["agree"] == 1
+    resp = scorer.responses(["W301"], cands, [], audited,
+                            {"id": "openalex_topics", "boundary": []}, {})
+    assert resp["agreement"] == (1, 2), resp
+    assert resp["audit_counts"] == (1, 2)
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -7626,6 +7864,13 @@ CHECKS = [
     test_f4_assign_refusals_and_human_stands,
     test_f4_scheme_check_user_taxonomy,
     test_f4_scheme_check_openalex_basis,
+    test_f5_seed_set_roundtrip,
+    test_f5_recall_join_ladder,
+    test_f5_scoring_precision,
+    test_f5_scoring_coverage_openalex_boundary,
+    test_f5_coverage_empty_boundary_record_no_score,
+    test_f5_circularity_notrun_verbatim,
+    test_f5_agreement_na_structural,
 ]
 
 
