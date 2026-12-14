@@ -8,6 +8,18 @@ Single-source history for jgs-lit-memory. Tags are three-component semver
 
 ## [Unreleased]
 
+- New screening verbs and `lit-screen` skill. `--screen` prints the
+  screening queue and counts read-only; `--screen-decide --file`
+  records include, exclude, and ambiguous decisions with reasons in
+  `screen/decisions.jsonl` (append-only, joined to the current pool
+  by identifier snapshot so decisions survive rebuilds);
+  `--screen-promote [--dry-run]` appends reviewed includes to
+  `inbox.jsonl` and writes promote markers. LLM decisions require a
+  model and the exact prompt (stored content-addressed under
+  `screen/prompts/`), never override a human decision, and promote
+  only after a 10% human audit sample in SHA-256 key order.
+  `lit-screen` ships `SKILL.md` only and runs the shared script.
+  Skill count surfaces move from 2 to 3. No version bump.
 - New `--search` and `--candidates` verbs in `lit_fetch.py`.
   `--search` runs the sources declared in a valid `protocol.json`,
   prints one count line per source, and writes `search/<id>.json`

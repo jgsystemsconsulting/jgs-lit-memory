@@ -54,7 +54,7 @@
   <div>
     <h1>JGS Lit Memory</h1>
     <p>Capture the papers once. Query the corpus, not the internet, next time.</p>
-    <p class="sub">Two skills and one script: paper records, citation edges, and analysis briefs in a git-tracked .lit corpus in your project.</p>
+    <p class="sub">Three skills and one script: paper records, citation edges, and analysis briefs in a git-tracked .lit corpus in your project.</p>
     <div class="cta">
       <a class="btn btn-primary" href="#install">Install <span aria-hidden="true">&rarr;</span></a>
       <a class="btn btn-ghost" href="#ask">How it runs <span aria-hidden="true">&rarr;</span></a>
@@ -74,11 +74,11 @@ Do this in order.
 4. Install for the host you detected.
     python install.py                  # ZCode → ~/.zcode/skills/lit-capture/
     python install.py --agent claude   # Claude Code → ~/.claude/skills/jgs/lit-capture/
-    python install.py --agent cursor   # from the project that should receive the rules; writes .cursor/rules/lit-capture.mdc and lit-protocol.mdc
+    python install.py --agent cursor   # from the project that should receive the rules; writes .cursor/rules/lit-capture.mdc, lit-protocol.mdc, and lit-screen.mdc
     --agent all installs user-global hosts only (zcode, claude, openclaw, copilot, codex, gemini). It does not install Cursor. Use it only if the user asked for every user-global host. Wrappers: install.sh, install.ps1. For Cursor, leave lit_fetch.py in this clone or in a native install. Do not copy it into .cursor/rules/.
 5. Verify by host. Do not apply the other host's check.
-    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (2 skills, matches SKILLS.md; lit-protocol carries SKILL.md only).
-    - Cursor: the repo contains .cursor/rules/lit-capture.mdc and lit-protocol.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
+    - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (3 skills, matches SKILLS.md; lit-protocol and lit-screen carry SKILL.md only).
+    - Cursor: the repo contains .cursor/rules/lit-capture.mdc, lit-protocol.mdc, and lit-screen.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
 6. After each capture, drain the brief queue with --enrich-pending and write briefs through the script (--brief-write). See docs/skill-usage.md. Do not stop at capture.
 7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: "Capture this one: 10.1038/nature12373".
 

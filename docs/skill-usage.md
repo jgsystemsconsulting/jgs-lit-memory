@@ -18,8 +18,8 @@
 - A project repo you run research conversations in. The `.lit/` corpus lives
   at that repo's root and is git-tracked there.
 - For review protocols (`--init-protocol`, `--protocol-check`): the `lit-capture`
-  skill installed, since `lit-protocol` ships `SKILL.md` only and runs the
-  shared `lit_fetch.py` script from that install.
+  skill installed, since `lit-protocol` and `lit-screen` ship `SKILL.md`
+  only and run the shared `lit_fetch.py` script from that install.
 
 ## Install
 
@@ -146,6 +146,10 @@ dictated human notes this turn. After updating this repo, re-run
   findings/<YYYY>-<slug>.md  optional human notes
   inbox.jsonl             offline capture queue
   protocol.json           review protocol when the corpus has one; see below
+  search/<id>.json + log.jsonl  per-source search results and run log
+  candidates.json         merged candidate pool (rebuilt each run)
+  screen/decisions.jsonl  screening decisions and promote markers (append-only)
+  screen/prompts/<sha256>.txt  exact LLM screening prompts, content-addressed
   SKILL.md                generated corpus contract; never hand-edited
 ```
 
@@ -232,6 +236,53 @@ without it the source prints
 sends no request, and the run exits 1 while the other sources
 continue. OpenAlex keeps using `OPENALEX_API_KEY`. Keep key values
 out of `protocol.json`, result files, and the log; name keys only.
+
+## Screening
+
+`lit-screen` screens the candidate pool through three offline verbs.
+`--screen` is read-only: it prints the pool line, the protocol
+include and exclude entries as JSON strings, the year and language
+window, the six state counts (unseen, rule, include, exclude,
+ambiguous, conflict), the audit counts, the promoted count, the
+orphan and conflict counts, any stale-pool `note:` lines, then the
+queue block for `--state` (default `unseen`, plus `audit` and `all`)
+capped by `--limit` (default 50), orphan lines, and conflict lines.
+
+```bash
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --screen [--state S] [--limit N]
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --screen-decide --file payload.json
+python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --screen-promote [--dry-run]
+```
+
+Decisions live in `screen/decisions.jsonl` under the corpus, an
+append-only log of `decide` and `promote` events. Every line carries
+an identity snapshot (key, the six ids, member sources and native
+ids, title, year), so `--screen` reattaches lines to the current
+pool by key, then DOI, then W-id, then arXiv id, then member id. A
+line that matches nothing is an orphan; a line that matches two
+candidates or contradicts its match on DOI or W-id is a conflict,
+attached to nothing. `candidates.json` is never written by a screen
+verb.
+
+A decide payload is closed: `decider`, plus `model` and `prompt`
+required for `llm` and forbidden for `human`, plus a non-empty
+`decisions` array of `{key, state, reason}`. An LLM prompt is stored
+once at `screen/prompts/<sha256>.txt` and every LLM line carries the
+hash; a missing or tampered prompt file fails every screen verb. An
+LLM batch on a candidate with a live human line fails whole (`human
+decision stands`). A new decision supersedes the earlier attached
+lines for its candidate, which resolves conflicts.
+
+Promotion sends effective `include` candidates to `inbox.jsonl` in
+pool order. Skips name their reason: already promoted, `promote=none`
+(never written), no title (never written), LLM-tier include held
+while the audit gate is unmet, already captured in `papers/`, and
+already queued in the inbox (which writes only the marker). Need is
+`ceil(0.10 * llm)` for the audit gate. Entries carry `ref`, `title`,
+`author`, `year`, `note`, and `added_at`; the year is null when every
+member came from arXiv. `--dry-run` prints `would queue` lines and
+writes nothing. Decisions changed after promotion do not retract the
+inbox entry; `--screen` counts them as retracted.
 
 ## Limits
 
