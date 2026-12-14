@@ -7341,6 +7341,13 @@ def test_f4_scheme_check_openalex_basis():
         _f4_write_log(lit, [_f4_ev(1, "W1", labels=["Theory"])])
         code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
         assert code == 1 and out.startswith("FAIL scheme: line 1: "), out
+        # empty-labels stale line passes load validation, then orphans fail
+        _f4_write_log(lit, [_f4_ev(1, "W1", labels=[])])
+        code, out = _f4_call(lit_fetch.verb_scheme_check, lit)
+        lines = out.splitlines()
+        assert code == 1, out
+        assert "FAIL scheme: orphan seq=1 paper_id=W1" in lines
+        assert "scheme check: OK derived=openalex_topics stored=0" not in lines
 
 
 CHECKS = [

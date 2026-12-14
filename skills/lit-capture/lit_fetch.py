@@ -5672,6 +5672,11 @@ def verb_scheme_check(lit_dir):
     if scheme_id == "openalex_topics":
         for line in _scheme_basis_lines(protocol, papers, view):
             print(line)
+        if log:
+            for line in view["orphans"]:
+                print("FAIL scheme: orphan seq={0} paper_id={1}".format(
+                    line["seq"], line["paper_id"]))
+            return 1
         print("scheme check: OK derived=openalex_topics stored=0")
         return 0
     problems = []
