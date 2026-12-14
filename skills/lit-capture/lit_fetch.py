@@ -5532,6 +5532,133 @@ def verb_scheme(lit_dir, state, limit):
     return 0
 
 
+def _scheme_payload_problems(payload):
+    """Top-level FAIL assign problems for an assign payload."""
+    problems = []
+    for k in payload:
+        if k not in SCHEME_PAYLOAD_KEYS:
+            problems.append("unknown key: {0}".format(k))
+    decider = payload.get("decider")
+    if decider not in SCREEN_DECIDERS:
+        problems.append("decider must be human or llm")
+    for field in ("model", "prompt"):
+        value = payload.get(field)
+        if decider == "llm" and (not isinstance(value, str) or not value.strip()):
+            problems.append("{0} must be a non-empty string for llm".format(field))
+        if decider == "human" and field in payload:
+            problems.append("{0} not allowed for human".format(field))
+    assignments = payload.get("assignments")
+    if not isinstance(assignments, list) or not assignments:
+        problems.append("assignments must be a non-empty array")
+    return problems
+
+
+def verb_scheme_assign(lit_dir, file_path):
+    """--scheme-assign: record user-taxonomy labels; refused under openalex."""
+    loaded = _scheme_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    protocol, paper_map, log = loaded
+    scheme_id = (protocol.get("scheme") or {}).get("id")
+    if scheme_id == "openalex_topics":
+        print("FAIL assign: scheme is openalex_topics; assignments derive "
+              "from stored primary_topic; edit protocol scheme boundary "
+              "or switch scheme to user_taxonomy")
+        return 1
+    try:
+        with open(file_path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print("error: cannot read payload {0}: {1}".format(file_path, exc),
+              file=sys.stderr)
+        return 1
+    if not isinstance(payload, dict):
+        print("error: cannot read payload {0}: top-level value must be an "
+              "object".format(file_path), file=sys.stderr)
+        return 1
+    label_map = _scheme_label_map(protocol)
+    papers = [paper_map[pid] for pid in sorted(paper_map)]
+    view = _scheme_view(protocol, papers, log)
+    failures = ["FAIL assign: " + p for p in _scheme_payload_problems(payload)]
+    assignments = payload.get("assignments")
+    targets, seen = [], set()
+    for n, a in enumerate(assignments if isinstance(assignments, list) else []):
+        tag = "FAIL assign[{0}]: ".format(n)
+        if not isinstance(a, dict):
+            failures.append(tag + "assignment must be an object")
+            continue
+        for k in a:
+            if k not in SCHEME_ASSIGNMENT_KEYS:
+                failures.append(tag + "unknown key: {0}".format(k))
+        pid = a.get("paper_id")
+        if not isinstance(pid, str) or not PAPER_ID_RE.match(pid):
+            failures.append(tag + "paper_id must match paper id "
+                            "(W<digits> or LOCAL-<token>)")
+        elif pid not in paper_map:
+            failures.append(tag + "paper not in papers/: {0}".format(pid))
+        raw_labels = a.get("labels")
+        canonical = []
+        if not isinstance(raw_labels, list) or not all(
+                isinstance(x, str) for x in raw_labels):
+            failures.append(tag + "labels must be an array of strings")
+        else:
+            for raw in raw_labels:
+                declared = label_map.get(fold(raw.strip()))
+                if declared is None:
+                    failures.append(tag + "unknown label: {0}".format(raw))
+                elif declared in canonical:
+                    failures.append(tag + "duplicate label: {0}".format(declared))
+                else:
+                    canonical.append(declared)
+            canonical.sort()
+        if not isinstance(a.get("reason"), str) or not a["reason"].strip():
+            failures.append(tag + "reason must be a non-empty string")
+        if isinstance(pid, str) and pid in seen:
+            failures.append(tag + "duplicate paper in payload: {0}".format(pid))
+        if isinstance(pid, str):
+            seen.add(pid)
+        if (isinstance(pid, str) and pid in paper_map
+                and payload.get("decider") == "llm"):
+            live = _scheme_live_lines(view["by_paper"].get(pid, []),
+                                      view["superseded"])
+            if any(l["decider"] == "human" for l in live):
+                failures.append(tag + "human decision stands: {0}".format(pid))
+        targets.append((pid, canonical, a.get("reason")))
+    if failures:
+        for line in failures:
+            print(line)
+        return 1
+    decider = payload["decider"]
+    sha = None
+    if decider == "llm":
+        data = payload["prompt"].encode("utf-8")
+        sha = hashlib.sha256(data).hexdigest()
+        prompt_path = confined_path(lit_dir, *SCHEME_PROMPTS_SUBDIR,
+                                    sha + ".txt")
+        if not prompt_path.exists():
+            atomic_write_bytes(prompt_path, data)
+    seq = log[-1]["seq"] if log else 0
+    events, named = [], set()
+    for pid, canonical, reason in targets:
+        sup = sorted(l["seq"] for l in
+                     _scheme_live_lines(view["by_paper"].get(pid, []),
+                                        view["superseded"]))
+        named.update(sup)
+        seq += 1
+        events.append({
+            "schema_version": 1, "seq": seq, "event": "assign",
+            "at": now_iso(), "paper_id": pid, "labels": canonical,
+            "reason": reason, "decider": decider,
+            "model": payload.get("model") if decider == "llm" else None,
+            "prompt_sha256": sha, "supersedes": sup})
+    _scheme_log_append(lit_dir, events)
+    for e in events:
+        print("assigned {0}: labels={1} ({2})".format(
+            e["paper_id"], _sj(e["labels"]), decider))
+    print("scheme assign: recorded={0} superseded={1}".format(
+        len(events), len(named)))
+    return 0
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",

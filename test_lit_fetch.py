@@ -7141,6 +7141,151 @@ def test_f4_scheme_orphan_block():
         assert _f4_tree(lit) == before
 
 
+def _f4_payload(decider="human", assignments=(), model=None, prompt=None):
+    payload = {"decider": decider, "assignments": list(assignments)}
+    if model is not None:
+        payload["model"] = model
+    if prompt is not None:
+        payload["prompt"] = prompt
+    return payload
+
+
+def _f4_run_assign(lit, payload):
+    path = pathlib.Path(lit).parent / "scheme-payload.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return _f4_call(lit_fetch.verb_scheme_assign, lit, str(path))
+
+
+def test_f4_assign_happy_and_canonical():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1"), _f4_paper("W2")])
+        payload = _f4_payload(
+            decider="llm", model="glm-5.3",
+            prompt="Assign each paper using declared labels only.",
+            assignments=[
+            {"paper_id": "W1", "labels": [" field trial "],
+             "reason": "abstract reports a field trial"},
+            {"paper_id": "W2", "labels": [], "reason": "no field data"},
+        ])
+        code, out = _f4_run_assign(lit, payload)
+        lines = out.splitlines()
+        assert code == 0, out
+        assert 'assigned W1: labels=["Field trial"] (llm)' in lines
+        assert "scheme assign: recorded=2 superseded=0" in lines
+        stored = (lit / "scheme" / "assignments.jsonl").read_text(
+            encoding="utf-8").splitlines()
+        objs = [json.loads(x) for x in stored]
+        assert [o["seq"] for o in objs] == [1, 2]
+        assert objs[0]["labels"] == ["Field trial"]
+        assert objs[0]["supersedes"] == []
+        assert list(objs[0]) == list(lit_fetch.SCHEME_EVENT_KEYS)
+        assert objs[0]["prompt_sha256"]
+        first_prompt = lit / "scheme" / "prompts" / (
+            objs[0]["prompt_sha256"] + ".txt")
+        assert first_prompt.read_text(encoding="utf-8") == \
+            "Assign each paper using declared labels only."
+        # replay: second payload supersedes first line for W1; prompt reuse
+        payload2 = _f4_payload(decider="llm", model="glm-5.3",
+                               prompt="Assign each paper using declared labels only.",
+                               assignments=[{"paper_id": "W1",
+                                             "labels": ["Theory"],
+                                             "reason": "theory framing"}])
+        code, out = _f4_run_assign(lit, payload2)
+        assert code == 0, out
+        assert "scheme assign: recorded=1 superseded=1" in out.splitlines()
+        objs = [json.loads(x) for x in
+                (lit / "scheme" / "assignments.jsonl").read_text(
+                    encoding="utf-8").splitlines()]
+        assert objs[2]["supersedes"] == [1]
+        assert objs[2]["prompt_sha256"]
+        prompt_path = lit / "scheme" / "prompts" / (objs[2]["prompt_sha256"] + ".txt")
+        assert prompt_path.read_text(encoding="utf-8") == \
+            "Assign each paper using declared labels only."
+        # human line then supersedes the live llm line for W2
+        payload3 = _f4_payload(assignments=[
+            {"paper_id": "W2", "labels": ["Theory"],
+             "reason": "human review"}])
+        code, out = _f4_run_assign(lit, payload3)
+        assert code == 0, out
+        assert 'assigned W2: labels=["Theory"] (human)' in out.splitlines()
+        assert "scheme assign: recorded=1 superseded=1" in out.splitlines()
+        objs = [json.loads(x) for x in
+                (lit / "scheme" / "assignments.jsonl").read_text(
+                    encoding="utf-8").splitlines()]
+        assert objs[3]["supersedes"] == [2]
+        assert objs[3]["model"] is None
+        assert objs[3]["prompt_sha256"] is None
+
+
+def test_f4_assign_validation_failures():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        base = {"paper_id": "W1", "labels": ["Theory"], "reason": "r"}
+        cases = [
+            (_f4_payload(assignments=[base], model="m"), "FAIL assign: model not allowed for human"),
+            (_f4_payload(decider="llm", assignments=[base]), "FAIL assign: model must be a non-empty string for llm"),
+            (_f4_payload(assignments=[]), "FAIL assign: assignments must be a non-empty array"),
+            (_f4_payload(assignments=[dict(base, extra=1)]), "unknown key: extra"),
+            (_f4_payload(assignments=[dict(base, paper_id="W99")]), "paper not in papers/: W99"),
+            (_f4_payload(assignments=[dict(base, paper_id="bogus id")]), "must match paper id"),
+            (_f4_payload(assignments=[dict(base, reason=" ")]), "reason must be a non-empty string"),
+            (_f4_payload(assignments=[dict(base, labels="Theory")]), "labels must be an array of strings"),
+            (_f4_payload(assignments=[dict(base, labels=["Nope"])]), "unknown label: Nope"),
+            (_f4_payload(assignments=[dict(base, labels=["Theory", " theory "])]), "duplicate label: Theory"),
+            (_f4_payload(assignments=[base, dict(base)]), "duplicate paper in payload: W1"),
+        ]
+        for payload, needle in cases:
+            store = lit / "scheme" / "assignments.jsonl"
+            before = _f4_tree(lit)
+            code, out = _f4_run_assign(lit, payload)
+            assert code == 1, (payload, out)
+            assert needle in out, (payload, out)
+            assert _f4_tree(lit) == before
+            assert not store.exists()
+
+
+def test_f4_assign_refusals_and_human_stands():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol())
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        before = _f4_tree(lit)
+        payload = _f4_payload(assignments=[
+            {"paper_id": "W1", "labels": ["Theory"], "reason": "r"}])
+        code, out = _f4_call(lit_fetch.verb_scheme_assign, lit,
+                             str(pathlib.Path(tmp) / "missing.json"))
+        assert code == 1 and out.startswith("FAIL assign: scheme is openalex_topics"), out
+        code, out = _f4_run_assign(lit, payload)
+        assert code == 1
+        assert out.splitlines() == [
+            "FAIL assign: scheme is openalex_topics; assignments derive "
+            "from stored primary_topic; edit protocol scheme boundary or "
+            "switch scheme to user_taxonomy"], out
+        assert _f4_tree(lit) == before
+        assert not (lit / "scheme").exists()
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f4_write_protocol(lit, _f4_protocol(
+            "user_taxonomy", boundary=(), labels=["Field trial", "Theory"]))
+        _f4_write_papers(lit, [_f4_paper("W1")])
+        _f4_write_log(lit, [_f4_ev(1, "W1", labels=["Theory"])])
+        payload = _f4_payload(decider="llm", model="glm-5.3", prompt="p",
+                              assignments=[{"paper_id": "W1",
+                                            "labels": ["Field trial"],
+                                            "reason": "r"}])
+        before = _f4_tree(lit)
+        code, out = _f4_run_assign(lit, payload)
+        assert code == 1, out
+        assert "FAIL assign[0]: human decision stands: W1" in out.splitlines()
+        assert _f4_tree(lit) == before
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -7334,6 +7479,9 @@ CHECKS = [
     test_f4_scheme_empty_boundary_basis,
     test_f4_scheme_user_taxonomy_output,
     test_f4_scheme_orphan_block,
+    test_f4_assign_happy_and_canonical,
+    test_f4_assign_validation_failures,
+    test_f4_assign_refusals_and_human_stands,
 ]
 
 
