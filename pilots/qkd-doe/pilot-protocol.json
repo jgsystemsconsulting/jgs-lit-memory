@@ -12,7 +12,7 @@
   },
   "sources": [{"id": "openalex", "bias_note": "openalex coverage note"}],
   "scheme": {"id": "openalex_topics", "boundary": ["T10020"]},
-  "seeds": [],
+  "seeds": ["W2015179126", "W2051051926", "W1997124098", "W2071764857", "W1970006170", "W2135571249", "W2110033949", "W2020272675", "W2080956127", "W2074910646", "W2038359097", "W2063806864", "W1984829133", "W2849152050", "W2472755367", "W2912318904", "W2005849440", "W1988256065", "W1921705457", "W2002758003", "W2122411238", "W2410492503"],
   "doe_cell_id": null,
   "thresholds": {
     "recall_candidates": "RECORD_ONLY",
@@ -21,6 +21,6 @@
     "coverage": "RECORD_ONLY",
     "agreement": "RECORD_ONLY"
   },
-  "commit_at": null,
+  "commit_at": "2026-12-14",
   "created": "2026-12-14T00:00:00Z"
 }
