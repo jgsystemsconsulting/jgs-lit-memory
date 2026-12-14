@@ -4731,6 +4731,168 @@ def _screen_live_conflicts(view):
             if c[0]["seq"] not in view["superseded"]]
 
 
+def _sj(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _screen_languages(lit_dir, cands):
+    """index -> sorted known two-letter languages (spec language_known_only)."""
+    by_source = {}
+    for source in PROTOCOL_SOURCE_IDS:
+        try:
+            with open(confined_path(lit_dir, "search", source + ".json"),
+                      encoding="utf-8") as fh:
+                records = json.load(fh).get("records")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(records, list):
+            continue
+        langs = {}
+        for rec in records:
+            if isinstance(rec, dict) and isinstance(rec.get("language"), str):
+                langs[str(rec.get("native_id"))] = rec["language"].lower()
+        by_source[source] = langs
+    out = []
+    for c in cands:
+        known = set()
+        for m in c["members"]:
+            if not isinstance(m, dict):
+                continue
+            code = by_source.get(m.get("source"), {}).get(
+                str(m.get("native_id")))
+            if code and PROTOCOL_LANGUAGE_RE.match(code):
+                known.add(code)
+        out.append(sorted(known))
+    return out
+
+
+def _screen_rule(candidate, langs, eligibility):
+    """Structured-eligibility reason text, or None (spec rule_derived)."""
+    reasons = []
+    year = candidate.get("year")
+    lo, hi = eligibility.get("year_from"), eligibility.get("year_to")
+    if _protocol_int(year) and ((lo is not None and year < lo)
+                                or (hi is not None and year > hi)):
+        reasons.append("year {0} outside {1}-{2}".format(
+            year, "*" if lo is None else lo, "*" if hi is None else hi))
+    wanted = eligibility.get("languages") or []
+    if wanted and langs and not set(langs) & set(wanted):
+        reasons.append("language {0} not in {1}".format(
+            ",".join(langs), ",".join(wanted)))
+    return "; ".join(reasons) or None
+
+
+def _screen_stale_notes(lit_dir, protocol, pool):
+    notes = []
+    declared = [s.get("id") for s in protocol.get("sources") or []
+                if isinstance(s, dict)]
+    built_at = pool.get("built_at") or ""
+    for source in declared:
+        try:
+            with open(confined_path(lit_dir, "search", source + ".json"),
+                      encoding="utf-8") as fh:
+                run_at = json.load(fh).get("run_at")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(run_at, str) and run_at > built_at:
+            notes.append("note: search/{0}.json newer than candidates.json; "
+                         "run --candidates".format(source))
+    if declared != pool.get("protocol_sources"):
+        notes.append("note: protocol sources differ from candidates.json; "
+                     "run --candidates")
+    return notes
+
+
+def _screen_key_order(cands, indices):
+    return sorted(indices, key=lambda i: hashlib.sha256(
+        cands[i]["key"].encode("utf-8")).hexdigest())
+
+
+def _screen_print_block(name, lines, limit):
+    for line in lines[:limit]:
+        print(line)
+    if len(lines) > limit:
+        print("{0} truncated: shown={1} total={2}".format(
+            name, limit, len(lines)))
+
+
+def verb_screen(lit_dir, state, limit):
+    """--screen: read-only queue, counts, orphans, conflicts."""
+    loaded = _screen_preconditions(lit_dir)
+    if loaded is None:
+        return 1
+    protocol, pool, log = loaded
+    cands = pool["candidates"]
+    elig = protocol.get("eligibility") or {}
+    view = _screen_view(cands, log)
+    langs = _screen_languages(lit_dir, cands)
+    rules = [_screen_rule(c, langs[i], elig) for i, c in enumerate(cands)]
+    states = []
+    for i in range(len(cands)):
+        eff = view["effective"][i]
+        states.append(eff[0] if eff else ("rule" if rules[i] else "unseen"))
+    print("screen pool: built_at={0} candidates={1} sources={2} logic={3}".format(
+        pool.get("built_at"), len(cands),
+        ",".join(str(s) for s in pool.get("protocol_sources") or []),
+        elig.get("logic") or "none"))
+    for field in ("include", "exclude"):
+        for i, text in enumerate(elig.get(field) or []):
+            print("screen {0}[{1}]: {2}".format(field, i, _sj(text)))
+    lo, hi = elig.get("year_from"), elig.get("year_to")
+    print("screen window: year_from={0} year_to={1} languages={2}".format(
+        "none" if lo is None else lo, "none" if hi is None else hi,
+        ",".join(elig.get("languages") or []) or "none"))
+    print("screen states: " + " ".join(
+        "{0}={1}".format(s, states.count(s)) for s in SCREEN_COUNT_STATES))
+    audit = view["audit"]
+    print("screen audit: llm={0} audited={1} need={2} agree={3}".format(
+        audit["llm"], audit["audited"], audit["need"], audit["agree"]))
+    promoted = [i for i, lines in view["attached"].items()
+                if any(l["event"] == "promote" for l in lines)]
+    print("screen promoted: {0} retracted={1}".format(
+        len(promoted), sum(1 for i in promoted if states[i] != "include")))
+    live_conflicts = _screen_live_conflicts(view)
+    print("screen orphans: {0}".format(len(view["orphans"])))
+    print("screen conflicts: {0}".format(len(live_conflicts)))
+    for note in _screen_stale_notes(lit_dir, protocol, pool):
+        print(note)
+    if state == "all":
+        chosen = list(range(len(cands)))
+    elif state == "audit":
+        chosen = _screen_key_order(cands, audit["pending"])
+    else:
+        chosen = [i for i in range(len(cands)) if states[i] == state]
+    queue = []
+    for i in chosen:
+        c, eff = cands[i], view["effective"][i]
+        line = "queue {0} state={1} year={2} lang={3} promote={4} title={5}".format(
+            c["key"], states[i],
+            "null" if c.get("year") is None else c.get("year"),
+            ",".join(langs[i]) or "null", c.get("promote"), _sj(c.get("title")))
+        if eff:
+            line += " decider={0}".format(eff[1])
+            if eff[0] != "conflict":
+                line += " reason=" + _sj(eff[2][-1]["reason"])
+        if rules[i]:
+            line += " rule=" + _sj(rules[i])
+        queue.append(line)
+    _screen_print_block("queue", queue, limit)
+    orphans = ["orphan seq={0} event={1} key={2} state={3} title={4}".format(
+        l["seq"], l["event"], l["key"], l.get("state") or "null",
+        _sj(l.get("title"))) for l in view["orphans"]]
+    _screen_print_block("orphan", orphans, limit)
+    conflicts = ["conflict seq={0} key={1} reason={2} matches={3}".format(
+        l["seq"], l["key"], reason, ",".join(cands[h]["key"] for h in hits))
+        for l, reason, hits in live_conflicts]
+    for i, eff in enumerate(view["effective"]):
+        if eff and eff[0] == "conflict":
+            conflicts.append("conflict candidate={0} seqs={1} states={2}".format(
+                cands[i]["key"], ",".join(str(l["seq"]) for l in eff[2]),
+                ",".join(l["state"] for l in eff[2])))
+    _screen_print_block("conflict", conflicts, limit)
+    return 0
+
+
 VERB_FLAGS = ("doi", "openalex", "arxiv", "title", "ids", "inbox", "status", "check",
               "enrich_pending", "brief_status", "brief_check",
               "brief_write", "brief_restub", "audit", "merge", "harvest",

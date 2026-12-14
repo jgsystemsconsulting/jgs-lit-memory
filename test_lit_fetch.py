@@ -6031,6 +6031,276 @@ def test_f3_preconditions_helper():
         rc, out, _ = _f3_call(lit_fetch._screen_preconditions, lit)
         assert out == "" and rc[1] == pool and rc[2] == []
 
+
+
+def _f3_promote_ev(seq, snap, ref, ekey, via="queued"):
+    line = {"schema_version": 1, "seq": seq, "event": "promote",
+            "at": "2026-12-13T00:00:00Z"}
+    line.update({k: snap[k] for k in ("key", "ids", "members", "title",
+                                       "year")})
+    line.update({"ref": ref, "entry_key": ekey, "via": via})
+    return line
+
+
+def _f3_screen(lit, state="all", limit=50):
+    return _f3_call(lit_fetch.verb_screen, lit, state, limit)
+
+
+def _f3_lines(lit, prefix, state="all", limit=50):
+    rc, out, err = _f3_screen(lit, state, limit)
+    assert rc == 0, out + err
+    return [l for l in out.splitlines() if l.startswith(prefix)]
+
+
+def test_f3_screen_rebuild_survival():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        ax = _f3_rec("arxiv", "2001.01234", arxiv="2001.01234")
+        pool = _f3_build(lit, {"arxiv": [ax]})
+        assert pool["candidates"][0]["key"] == F3_TKEY
+        _f3_write_log(lit, [_f3_ev(1, pool["candidates"][0])])
+        pool = _f3_build(lit, {
+            "crossref": [_f3_rec("crossref", F3_DOI, doi=F3_DOI)],
+            "arxiv": [ax]})
+        assert pool["candidates"][0]["key"] == "doi:" + F3_DOI
+        rc, out, _ = _f3_screen(lit, "include")
+        lines = out.splitlines()
+        assert rc == 0 and "screen orphans: 0" in lines
+        assert ("screen states: unseen=0 rule=0 include=1 exclude=0 "
+                "ambiguous=0 conflict=0") in lines
+        assert ('queue doi:{0} state=include year=2021 lang=null promote=doi '
+                'title="{1}" decider=human reason="r include"'.format(
+                    F3_DOI, F3_TITLE)) in lines, out
+        # orphan: the record leaves every search file
+        before = (lit / "screen" / "decisions.jsonl").read_bytes()
+        _f3_build(lit, {"crossref": [], "arxiv": []})
+        rc, out, _ = _f3_screen(lit, "unseen")
+        lines = out.splitlines()
+        assert "screen orphans: 1" in lines
+        assert ('orphan seq=1 event=decide key={0} state=include '
+                'title="{1}"'.format(F3_TKEY, F3_TITLE)) in lines
+        assert (lit / "screen" / "decisions.jsonl").read_bytes() == before
+
+
+def test_f3_screen_header_and_blocks():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        recs = [_f3_rec("crossref", "10.1/{0}".format(i),
+                        doi="10.1/{0}".format(i),
+                        title="Limit sample paper {0}".format(i))
+                for i in range(3)]
+        pool = _f3_build(lit, {"crossref": recs}, year_from=2005,
+                         languages=["en"])
+        rc, out, _ = _f3_screen(lit, "unseen", 2)
+        lines = out.splitlines()
+        assert rc == 0
+        assert lines == [
+            "screen pool: built_at={0} candidates=3 sources=openalex,crossref "
+            "logic=focused_question".format(pool["built_at"]),
+            'screen include[0]: "quantum key distribution"',
+            'screen exclude[0]: "simulation-only studies"',
+            "screen window: year_from=2005 year_to=none languages=en",
+            "screen states: unseen=3 rule=0 include=0 exclude=0 ambiguous=0 "
+            "conflict=0",
+            "screen audit: llm=0 audited=0 need=0 agree=0",
+            "screen promoted: 0 retracted=0",
+            "screen orphans: 0",
+            "screen conflicts: 0",
+            'queue doi:10.1/0 state=unseen year=2021 lang=null promote=doi '
+            'title="Limit sample paper 0"',
+            'queue doi:10.1/1 state=unseen year=2021 lang=null promote=doi '
+            'title="Limit sample paper 1"',
+            "queue truncated: shown=2 total=3"]
+        # orphan and conflict blocks print regardless of --state, capped
+        c0 = pool["candidates"][0]
+        gone = [_f3_ev(n, _f3_cand("gone:{0}".format(n))) for n in (1, 2, 3)]
+        _f3_write_log(lit, gone + [_f3_ev(4, c0, "include"),
+                                   _f3_ev(5, c0, "exclude")])
+        rc, out, _ = _f3_screen(lit, "rule", 2)
+        lines = out.splitlines()
+        assert "orphan truncated: shown=2 total=3" in lines
+        assert ("conflict candidate=doi:10.1/0 seqs=4,5 "
+                "states=include,exclude") in lines
+        # promoted and retracted counts
+        _f3_write_log(lit, [
+            _f3_ev(1, c0, "include"),
+            _f3_promote_ev(2, c0, "doi:10.1/0", "doi:10.1/0"),
+            _f3_ev(3, c0, "exclude", supersedes=[1])])
+        assert _f3_lines(lit, "screen promoted") == [
+            "screen promoted: 1 retracted=1"]
+
+
+def test_f3_screen_conflicts():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {"crossref": [
+            _f3_rec("crossref", "10.1/q", doi="10.1/q", title="Paper q here"),
+            _f3_rec("crossref", "10.1/r", doi="10.1/r", title="Paper r here")]})
+        pool = json.loads((lit / "candidates.json").read_text(encoding="utf-8"))
+        pool["candidates"][0]["members"].append(
+            {"source": "openalex", "native_id": "W1"})
+        pool["candidates"][1]["members"].append(
+            {"source": "openalex", "native_id": "W1"})
+        (lit / "candidates.json").write_text(json.dumps(pool),
+                                             encoding="utf-8")
+        snap = _f3_cand("doi:10.1/x", doi="10.1/x",
+                        members=[("openalex", "W1")])
+        _f3_write_log(lit, [_f3_ev(1, snap)])
+        assert _f3_lines(lit, "conflict ") == [
+            "conflict seq=1 key=doi:10.1/x reason=ambiguous match "
+            "matches=doi:10.1/q,doi:10.1/r"]
+        assert _f3_lines(lit, "screen conflicts") == ["screen conflicts: 1"]
+        # a superseded match conflict no longer counts
+        _f3_write_log(lit, [_f3_ev(1, snap),
+                            _f3_ev(2, pool["candidates"][0], supersedes=[1])])
+        assert _f3_lines(lit, "screen conflicts") == ["screen conflicts: 0"]
+
+
+def test_f3_screen_year_rule():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        recs = [_f3_rec("crossref", "10.1/" + str(y), doi="10.1/" + str(y),
+                        title="Paper number {0} here".format(y), year=y)
+                for y in (2004, 2010, 2030)]
+        recs.append(_f3_rec("crossref", "10.1/none", doi="10.1/none",
+                            title="Paper without a year", year=None))
+        pool = _f3_build(lit, {"crossref": recs}, year_from=2005, year_to=2025)
+        assert _f3_lines(lit, "screen states") == [
+            "screen states: unseen=2 rule=2 include=0 exclude=0 "
+            "ambiguous=0 conflict=0"]
+        assert _f3_lines(lit, "queue doi:10.1/2004 ")[0].endswith(
+            'rule="year 2004 outside 2005-2025"')
+        assert _f3_lines(lit, "queue doi:10.1/2030 ")[0].endswith(
+            'rule="year 2030 outside 2005-2025"')
+        assert _f3_lines(lit, "queue doi:10.1/none ")[0].startswith(
+            "queue doi:10.1/none state=unseen year=null ")
+        _f3_write_log(lit, [_f3_ev(1, pool["candidates"][0], "include")])
+        over = _f3_lines(lit, "queue doi:10.1/2004 ")[0]
+        assert " state=include " in over and over.endswith(
+            'decider=human reason="r include" '
+            'rule="year 2004 outside 2005-2025"'), over
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {"crossref": [_f3_rec("crossref", "10.1/a",
+                                              doi="10.1/a", year=2030)]},
+                  year_to=2025)
+        assert _f3_lines(lit, "queue doi:10.1/a ")[0].endswith(
+            'rule="year 2030 outside *-2025"')
+
+
+def test_f3_screen_language_rule():
+    def lang_pool(tmp, langs, protocol_langs):
+        lit = pathlib.Path(tmp) / ".lit"
+        oa = [_f3_rec("openalex", "W{0}".format(i), wid="W{0}".format(i),
+                      title="Language case number {0}".format(i),
+                      language=lang)
+              for i, lang in enumerate(langs, 1)]
+        _f3_build(lit, {"openalex": oa}, languages=protocol_langs)
+        return lit
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = lang_pool(tmp, ["de", "eng", None, "en"], ["en"])
+        lines = _f3_lines(lit, "queue ")
+        assert " state=rule " in lines[0] and " lang=de " in lines[0]
+        assert lines[0].endswith('rule="language de not in en"'), lines[0]
+        for line in lines[1:3]:
+            assert " state=unseen " in line and " lang=null " in line
+        assert " state=unseen " in lines[3] and " lang=en " in lines[3]
+        (lit / "search" / "openalex.json").unlink()
+        assert " state=unseen " in _f3_lines(lit, "queue ")[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = lang_pool(tmp, ["de"], [])
+        assert " state=unseen " in _f3_lines(lit, "queue ")[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {
+            "openalex": [_f3_rec("openalex", "W1", wid="W1", language="de")],
+            "europepmc": [_f3_rec("europepmc", "MED:1", wid="W1",
+                                  language="en")]}, languages=["en"])
+        line = _f3_lines(lit, "queue ")[0]
+        assert " state=unseen " in line and " lang=de,en " in line, line
+
+
+def test_f3_screen_audit_listing():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        recs = [_f3_rec("crossref", "10.1/{0}".format(i),
+                        doi="10.1/{0}".format(i),
+                        title="Audit sample paper {0}".format(i))
+                for i in range(12)]
+        pool = _f3_build(lit, {"crossref": recs})
+        sha = _f3_prompt(lit)
+        lines = [_f3_ev(i + 1, c, "include", decider="llm", sha=sha)
+                 for i, c in enumerate(pool["candidates"])]
+        lines.append(_f3_ev(13, pool["candidates"][0], "include"))
+        lines.append(_f3_ev(14, pool["candidates"][1], "exclude"))
+        _f3_write_log(lit, lines)
+        assert _f3_lines(lit, "screen audit") == [
+            "screen audit: llm=12 audited=2 need=2 agree=1"]
+        listed = [l.split()[1] for l in _f3_lines(lit, "queue ", "audit")]
+        pending = ["doi:10.1/{0}".format(i) for i in range(2, 12)]
+        assert listed == sorted(pending, key=lambda k: lit_fetch.hashlib.sha256(
+            k.encode("utf-8")).hexdigest())
+
+
+def test_f3_screen_stale_notes():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        _f3_build(lit, {"crossref": []})
+        assert _f3_lines(lit, "note:") == []
+        search = lit / "search" / "crossref.json"
+        payload = json.loads(search.read_text(encoding="utf-8"))
+        payload["run_at"] = "2999-01-01T00:00:00Z"
+        search.write_text(json.dumps(payload), encoding="utf-8")
+        assert _f3_lines(lit, "note:") == [
+            "note: search/crossref.json newer than candidates.json; "
+            "run --candidates"]
+        _f2_write_protocol(lit, _f3_protocol(["openalex"]))
+        assert _f3_lines(lit, "note:") == [
+            "note: protocol sources differ from candidates.json; "
+            "run --candidates"]
+
+
+def test_f3_screen_read_only():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        pool = _f3_build(lit, {"crossref": [
+            _f3_rec("crossref", "10.1/a", doi="10.1/a")]}, year_from=2022)
+        sha = _f3_prompt(lit)
+        _f3_write_log(lit, [_f3_ev(1, pool["candidates"][0], decider="llm",
+                                   sha=sha),
+                            _f3_ev(2, _f3_cand("gone"))])
+        (lit / "inbox.jsonl").write_bytes(b'{"ref": "W1"}')
+        before = _f2_tree_bytes(lit)
+        for state in lit_fetch.SCREEN_LIST_STATES:
+            rc, out, _ = _f3_screen(lit, state)
+            assert rc == 0, (state, out)
+            assert _f2_tree_bytes(lit) == before, state
+
+
+def test_f3_screen_candidate_conflict():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        ax = _f3_rec("arxiv", "2001.01234", arxiv="2001.01234")
+        pool = _f3_build(lit, {
+            "crossref": [_f3_rec("crossref", F3_DOI, doi=F3_DOI,
+                                 title="Other title here")],
+            "arxiv": [ax]})
+        assert [c["key"] for c in pool["candidates"]] == [
+            "doi:" + F3_DOI, F3_TKEY]
+        _f3_write_log(lit, [_f3_ev(1, pool["candidates"][0], "exclude"),
+                            _f3_ev(2, pool["candidates"][1], "include")])
+        # rebuild with matching titles merges both under the DOI key
+        _f3_build(lit, {"crossref": [_f3_rec("crossref", F3_DOI, doi=F3_DOI)],
+                        "arxiv": [ax]})
+        assert _f3_lines(lit, "conflict ") == [
+            "conflict candidate=doi:{0} seqs=1,2 "
+            "states=exclude,include".format(F3_DOI)]
+        assert _f3_lines(lit, "screen states") == [
+            "screen states: unseen=0 rule=0 include=0 exclude=0 "
+            "ambiguous=0 conflict=1"]
+        line = _f3_lines(lit, "queue ")[0]
+        assert " state=conflict " in line and line.endswith(" decider=human")
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -6195,6 +6465,15 @@ CHECKS = [
     test_f3_log_load_problems,
     test_f3_store_writes,
     test_f3_preconditions_helper,
+    test_f3_screen_rebuild_survival,
+    test_f3_screen_header_and_blocks,
+    test_f3_screen_conflicts,
+    test_f3_screen_year_rule,
+    test_f3_screen_language_rule,
+    test_f3_screen_audit_listing,
+    test_f3_screen_stale_notes,
+    test_f3_screen_read_only,
+    test_f3_screen_candidate_conflict,
 ]
 
 
