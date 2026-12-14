@@ -6838,6 +6838,183 @@ def test_f3_dispatch_shapes():
             assert flag in help_text
 
 
+# ---------------------------------------------------------------------------
+# F4 scheme assignment checks
+# ---------------------------------------------------------------------------
+F4_TOPIC = "T10448"
+F4_TOPIC_NAME = "Quantum Cryptography"
+F4_OUT_TOPIC = "T99999"
+
+
+def _f4_protocol(scheme_id="openalex_topics", boundary=(F4_TOPIC,),
+                labels=()):
+    payload = {
+        "purpose": "Which QKD protocols demonstrated finite-key security "
+                   "in field trials?",
+        "eligibility": {"include": ["quantum key distribution"],
+                      "year_from": 2020, "year_to": 2021,
+                      "languages": []},
+        "sources": [{"id": "openalex"}],
+        "scheme": {"id": scheme_id, "boundary": list(boundary),
+                 "labels": list(labels)},
+    }
+    lit_fetch.apply_protocol_defaults(payload)
+    payload["created"] = "2026-12-14T00:00:00Z"
+    assert lit_fetch.validate_protocol(payload) == []
+    return payload
+
+
+def _f4_paper(paper_id="W123", topic=F4_TOPIC, name=F4_TOPIC_NAME,
+             source="openalex"):
+    topic_obj = None
+    if topic is not None:
+        topic_obj = {"id": topic, "display_name": name}
+    return {"id": paper_id, "display_name": "A paper",
+            "publication_year": 2021, "primary_topic": topic_obj,
+            "source": source}
+
+
+def _f4_write_papers(lit, papers):
+    folder = lit / "papers"
+    folder.mkdir(parents=True, exist_ok=True)
+    for paper in papers:
+        (folder / (paper["id"] + ".json")).write_text(
+            json.dumps(paper), encoding="utf-8")
+
+
+def _f4_ev(seq, paper_id, labels=(), decider="human", supersedes=(),
+          reason="fits the declared labels"):
+    return {"schema_version": 1, "seq": seq, "event": "assign",
+            "at": "2026-12-14T00:00:00Z", "paper_id": paper_id,
+            "labels": list(labels), "reason": reason,
+            "decider": decider,
+            "model": None if decider == "human" else "glm-5.3",
+            "prompt_sha256": None, "supersedes": list(supersedes)}
+
+
+def _f4_write_log(lit, lines):
+    folder = lit / "scheme"
+    folder.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(line, ensure_ascii=False,
+                       separators=(",", ":")) + "\n"
+                       for line in lines)
+    (folder / "assignments.jsonl").write_text(text, encoding="utf-8")
+
+
+def _f4_call(fn, *args):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = fn(*args)
+    return code, buf.getvalue()
+
+
+def test_f4_store_load_problems():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp)
+        _f4_write_papers(lit, [_f4_paper()])
+        good = _f4_ev(1, "W123", labels=["Field trial"])
+        cases = [
+            dict(good, extra=1),
+            dict(good, schema_version=2),
+            dict(good, seq=2),
+            dict(good, seq=True),
+            dict(good, event="promote"),
+            dict(good, paper_id="bogus id"),
+            dict(good, labels="Field trial"),
+            dict(good, labels=["Undeclared"]),
+            dict(good, labels=["Field trial", "Field trial"]),
+            dict(good, labels=["B", "A"]),
+            dict(good, reason="  "),
+            dict(good, decider="bot"),
+            dict(good, decider="llm"),
+            dict(good, model="glm-5.3"),
+            dict(good, supersedes=[1]),
+            dict(good, supersedes=[True]),
+            dict(good, supersedes=[1, 1]),
+        ]
+        for bad in cases:
+            _f4_write_log(lit, [bad])
+            lines, problems = lit_fetch._scheme_load_log(
+               lit, {"Field trial"})
+            assert lines == [] and len(problems) == 1, (bad, lines, problems)
+            assert problems[0].startswith("line 1: "), problems
+        _f4_write_log(lit, [_f4_ev(2, "W123")])
+        lines, problems = lit_fetch._scheme_load_log(lit, set())
+        assert lines == [] and problems == ["line 1: first seq must be 1"], problems
+        _f4_write_log(lit, [good])
+        lines, problems = lit_fetch._scheme_load_log(lit, {"Field trial"})
+        assert [line["seq"] for line in lines] == [1] and problems == []
+
+
+def test_f4_derive_openalex_facets():
+    proto = _f4_protocol()
+    boundary = set(proto["scheme"]["boundary"])
+    papers = [
+        _f4_paper("W1"),
+        _f4_paper("W2", topic=F4_OUT_TOPIC, name="Elsewhere"),
+        _f4_paper("W3", topic=None),
+        _f4_paper("W4", source="arxiv"),
+        dict(_f4_paper("W5"), primary_topic={"id": None,
+                                            "display_name": None}),
+        _f4_paper("LOCAL-abc", topic=None, source="LOCAL"),
+    ]
+    missing = dict(_f4_paper("W6"))
+    del missing["primary_topic"]
+    papers.append(missing)
+    view = lit_fetch._scheme_view(proto, papers, [])
+    facets = {pid: v[0] for pid, v in view["facets"].items()}
+    assert facets == {"W1": "in", "W2": "out", "W3": "unknown",
+                     "W4": "in", "W5": "unknown", "W6": "unknown",
+                     "LOCAL-abc": "unknown"}, facets
+    assert view["facets"]["W1"][1]["topic"] == F4_TOPIC
+    assert view["facets"]["W1"][1]["name"] == F4_TOPIC_NAME
+    empty = _f4_protocol(boundary=())
+    view2 = lit_fetch._scheme_view(empty, papers, [])
+    assert all(v[0] == "unknown" for v in view2["facets"].values())
+
+
+def test_f4_derive_user_taxonomy_effective():
+    proto = _f4_protocol("user_taxonomy", boundary=(),
+                        labels=["Field trial", "Theory"])
+    papers = [_f4_paper("W1"), _f4_paper("W2"), _f4_paper("W3")]
+    log = [
+        _f4_ev(1, "W1", labels=["Theory"], decider="llm"),
+        _f4_ev(2, "W1", labels=["Field trial"], decider="human",
+              supersedes=[1]),
+        _f4_ev(3, "W2", labels=[], decider="human"),
+        _f4_ev(4, "W3", labels=["Theory"], decider="llm"),
+        _f4_ev(5, "W3", labels=["Field trial"], decider="llm"),
+        _f4_ev(6, "W9", labels=["Theory"], decider="human"),
+    ]
+    view = lit_fetch._scheme_view(proto, papers, log)
+    assert view["facets"]["W1"][0] == "in"
+    assert view["facets"]["W1"][1]["labels"] == ["Field trial"]
+    assert view["facets"]["W1"][1]["decider"] == "human"
+    assert view["facets"]["W2"][0] == "out"
+    assert view["facets"]["W3"][0] == "conflict"
+    assert [line["seq"] for line in view["orphans"]] == [6]
+    assert view["audit_pending"] == []
+    view2 = lit_fetch._scheme_view(proto, papers, log[:1])
+    assert view2["audit_pending"] == ["W1"]
+
+
+def test_f4_preconditions_failures():
+    with tempfile.TemporaryDirectory() as tmp:
+        lit = pathlib.Path(tmp) / ".lit"
+        code, out = _f4_call(lit_fetch._scheme_preconditions, lit)
+        assert code is None
+        assert out.startswith("FAIL protocol: no protocol.json under "), out
+        _f2_write_protocol(lit, _f4_protocol())
+        code, out = _f4_call(lit_fetch._scheme_preconditions, lit)
+        assert code is None and "FAIL scheme: no papers under" in out, out
+        _f4_write_papers(lit, [_f4_paper()])
+        loaded = lit_fetch._scheme_preconditions(lit)
+        assert loaded is not None and loaded[2] == []
+        _f4_write_log(lit, [dict(_f4_ev(1, "W123"), seq=7)])
+        code, out = _f4_call(lit_fetch._scheme_preconditions, lit)
+        assert code is None and out.startswith("FAIL scheme: line 1: "), out
+
+
 CHECKS = [
     test_fold,
     test_bare_ids,
@@ -7023,6 +7200,10 @@ CHECKS = [
     test_f3_main_end_to_end,
     test_f3_main_failures_exit_1,
     test_f3_dispatch_shapes,
+    test_f4_store_load_problems,
+    test_f4_derive_openalex_facets,
+    test_f4_derive_user_taxonomy_effective,
+    test_f4_preconditions_failures,
 ]
 
 
