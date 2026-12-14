@@ -4,7 +4,7 @@ prereg-commit: 2026-12-14
 
 ## Design
 
-Generator D = ABC. Defining relation I = ABCD. Resolution IV. Main effects are clean of two-factor interactions. Two-factor interactions alias in pairs: AB = CD, AC = BD, AD = BC. Each main effect aliases with one three-factor interaction (A = BCD, B = ACD, C = ABD, D = ABC); the screening read assumes three-factor terms are negligible.
+Generator D = -ABC. Defining relation I = -ABCD. Resolution IV. Main effects are clean of two-factor interactions. Two-factor interactions alias in pairs: AB = -CD, AC = -BD, AD = -BC. Each main effect aliases with one three-factor interaction (A = -BCD, B = -ACD, C = -ABD, D = -ABC); the screening read assumes three-factor terms are negligible.
 
 Factor table:
 

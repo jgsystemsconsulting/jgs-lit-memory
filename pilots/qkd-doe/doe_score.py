@@ -54,10 +54,10 @@ _RESPONSES = ("recall_candidates", "recall_captured", "precision",
               "coverage", "agreement")
 
 _ALIAS_BLOCK = (
-    "aliasing: resolution IV (I = ABCD); main effects clean of "
-    "two-factor interactions; two-factor aliases AB = CD, AC = BD, "
-    "AD = BC (no two-factor term estimated); main effects alias with "
-    "three-factor terms: A = BCD, B = ACD, C = ABD, D = ABC"
+    "aliasing: resolution IV (I = -ABCD); main effects clean of "
+    "two-factor interactions; two-factor aliases AB = -CD, AC = -BD, "
+    "AD = -BC (no two-factor term estimated); main effects alias with "
+    "three-factor terms: A = -BCD, B = -ACD, C = -ABD, D = -ABC"
 )
 
 _CELL_ROW_RE = re.compile(
