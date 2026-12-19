@@ -1,3 +1,5 @@
+# Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE.
+# SPDX-License-Identifier: MPL-2.0
 """Pilot-level checks for doe_score.py. Run: python pilots/qkd-doe/test_doe_score.py"""
 
 import contextlib

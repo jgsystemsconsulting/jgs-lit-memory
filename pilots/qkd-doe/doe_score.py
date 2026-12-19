@@ -1,3 +1,5 @@
+# Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE.
+# SPDX-License-Identifier: MPL-2.0
 """QKD DOE pilot scorer: read-only over per-cell corpus trees.
 
 Runs on Python 3.9, stdlib only. Imports shipped pure helpers from
