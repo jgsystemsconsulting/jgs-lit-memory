@@ -235,9 +235,9 @@ def check_site_version() -> bool:
     expected = m.group(1)
     page = _read("docs/index.html")
     loci = {
-        "softwareVersion": r'"softwareVersion":"(\d+\.\d+\.\d+)"',
-        "masthead REV": r"REV <b>(\d+\.\d+\.\d+)</b>",
-        "footer Rev": r'<span class="label">Rev</span><b>(\d+\.\d+\.\d+)</b>',
+        "softwareVersion": r'"softwareVersion":\s*"(\d+\.\d+\.\d+)"',
+        "masthead REV": r"REV: <b>(\d+\.\d+\.\d+)</b>",
+        "footer Rev": r'<span class="tl">Rev</span><b>(\d+\.\d+\.\d+)</b>',
         "install prompt": r"installing jgs-lit-memory v(\d+\.\d+\.\d+)",
     }
     bad = []

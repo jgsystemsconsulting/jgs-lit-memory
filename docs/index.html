@@ -1,6 +1,7 @@
 <!doctype html>
-<!-- Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE. -->
-<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Copyright (c) 2026 JG Systems Consulting Ltd. See LICENSE. -->
+<!-- Built from the jgs-site-template shell: edit site.config.json, run tools/build.py. -->
+<!-- SPDX-License-Identifier: MIT -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -9,11 +10,14 @@
 <title>JGS Lit Memory: local literature memory for coding agents</title>
 <meta name="description" content="jgs-lit-memory keeps paper records, citation edges, and agent-authored analysis briefs in a git-tracked .lit corpus. Capture once, then query the corpus, not the internet.">
 <link rel="canonical" href="https://jgsystemsconsulting.github.io/jgs-lit-memory/">
-<link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="stylesheet" href="site.css">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css?v=20261120a">
+
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jgsystemsconsulting.github.io/jgs-lit-memory/">
-<meta property="og:title" content="jgs-lit-memory: local literature memory for coding agents">
+<meta property="og:title" content="JGS Lit Memory">
 <meta property="og:description" content="jgs-lit-memory keeps paper records, citation edges, and agent-authored analysis briefs in a git-tracked .lit corpus. Capture once, then query the corpus, not the internet.">
 <meta property="og:image" content="https://jgsystemsconsulting.github.io/jgs-lit-memory/title-card.png">
 <meta property="og:image:width" content="1280">
@@ -23,7 +27,7 @@
 <meta name="twitter:description" content="jgs-lit-memory keeps paper records, citation edges, and agent-authored analysis briefs in a git-tracked .lit corpus. Capture once, then query the corpus, not the internet.">
 <meta name="twitter:image" content="https://jgsystemsconsulting.github.io/jgs-lit-memory/title-card.png">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"JGS Lit Memory","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux","softwareVersion":"1.4.0","license":"https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/LICENSE","url":"https://jgsystemsconsulting.github.io/jgs-lit-memory/","codeRepository":"https://github.com/jgsystemsconsulting/jgs-lit-memory","author":{"@type":"Organization","name":"JG Systems Consulting Ltd"}}
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "JGS Lit Memory", "applicationCategory": "DeveloperApplication", "operatingSystem": "Any", "softwareVersion": "1.4.0", "license": "https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/LICENSE", "url": "https://jgsystemsconsulting.github.io/jgs-lit-memory/", "codeRepository": "https://github.com/jgsystemsconsulting/jgs-lit-memory", "author": {"@type": "Organization", "name": "JG Systems Consulting Ltd"}}
 </script>
 </head>
 <body>
@@ -32,37 +36,38 @@
   <span>CLASSIFICATION: <b>PUBLIC</b></span>
   <span>LICENCE: <b>MPL-2.0</b></span>
   <span>DOC-ID: <b>JGS-LIT-MEMORY</b></span>
-  <span>REV <b>1.4.0</b></span>
+  <span>REV: <b>1.4.0</b></span>
 </div></header>
 
 <nav class="site" aria-label="Site"><div class="wrap">
-  <a class="brand" href="index.html" aria-label="JG Systems Consulting home"><img src="images/jgs-emblem.png" alt="" width="28" height="28"></a>
-  <a href="#what">What it is</a>
-  <a href="#brief">The brief</a>
-  <a href="#layout">Layout</a>
-  <a href="#verbs">Verbs</a>
-  <a href="#agents">Agents</a>
-  <a href="#ask">How you ask</a>
-  <a href="#why">Why</a>
-  <a href="#install">Install</a>
-  <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory">Repository</a>
-  <a href="https://labs.jgsystemsconsulting.com/licensing.html">Licensing</a>
+  <a class="brand" href="index.html" aria-label="JG Systems Consulting Ltd home"><img src="images/jgs-emblem.png" alt="" width="36" height="36"></a>
+      <a href="#what">What it is</a>
+    <a href="#brief">The brief</a>
+    <a href="#layout">Layout</a>
+    <a href="#verbs">Verbs</a>
+    <a href="#agents">Agents</a>
+    <a href="#ask">How you ask</a>
+    <a href="#install">Install</a>
+  <div class="nav-actions">
+    <a class="btn btn-primary nav-gh" href="https://github.com/jgsystemsconsulting/jgs-lit-memory">GitHub <span aria-hidden="true">&rarr;</span></a>
+  </div>
 </div></nav>
 
 <main>
-<div class="hero"><div class="wrap hero-grid">
-  <div>
-    <h1>JGS Lit Memory</h1>
+<div class="hero"><div class="wrap">
+  <h1>JGS Lit Memory</h1>
+  <div class="hero-grid">
+  <div class="hero-copy">
     <p>Capture the papers once. Query the corpus, not the internet, next time.</p>
     <p class="sub">Four skills and one script: paper records, citation edges, and analysis briefs in a git-tracked .lit corpus in your project.</p>
     <div class="cta">
-      <a class="btn btn-primary" href="#install">Install <span aria-hidden="true">&rarr;</span></a>
+    <a class="btn btn-primary" href="#install">Install <span aria-hidden="true">&rarr;</span></a>
       <a class="btn btn-ghost" href="#ask">How it runs <span aria-hidden="true">&rarr;</span></a>
-      <button type="button" class="btn btn-copy" id="install-copy">Copy install prompt</button>
-      <span class="copy-status" aria-live="polite"></span>
-      <details class="install-fallback">
-        <summary>Install AI agent</summary>
-        <pre id="install-prompt">You are installing jgs-lit-memory v1.4.0, an MPL-2.0 agent skill pack by JG Systems Consulting Ltd: a local literature memory (paper records, citation edges, analysis briefs) in a git-tracked .lit corpus. Read the README and follow it. Do not invent steps.
+<button type="button" class="btn btn-copy" id="install-copy">Copy install prompt</button>
+<span class="copy-status" aria-live="polite"></span>
+<details class="install-fallback">
+  <summary>Install AI agent</summary>
+  <pre id="install-prompt">You are installing jgs-lit-memory v1.4.0, an MPL-2.0 agent skill pack by JG Systems Consulting Ltd: a local literature memory (paper records, citation edges, analysis briefs) in a git-tracked .lit corpus. Read the README and follow it. Do not invent steps.
 
 Repository: https://github.com/jgsystemsconsulting/jgs-lit-memory
 
@@ -72,59 +77,65 @@ Do this in order.
 2. Prerequisites: Python 3.9+ (stdlib only; no pip packages). Network access to api.openalex.org. An OpenAlex API key is optional.
 3. Clone https://github.com/jgsystemsconsulting/jgs-lit-memory if you are not already in that clone. Run python install.py --dry-run and show the plan. Do not write files in this step.
 4. Install for the host you detected.
-    python install.py                  # ZCode → ~/.zcode/skills/lit-capture/
-    python install.py --agent claude   # Claude Code → ~/.claude/skills/jgs/lit-capture/
+    python install.py                  # ZCode -&gt; ~/.zcode/skills/lit-capture/
+    python install.py --agent claude   # Claude Code -&gt; ~/.claude/skills/jgs/lit-capture/
     python install.py --agent cursor   # from the project that should receive the rules; writes .cursor/rules/lit-capture.mdc, lit-protocol.mdc, lit-screen.mdc, and lit-scheme.mdc
     --agent all installs user-global hosts only (zcode, claude, openclaw, copilot, codex, gemini). It does not install Cursor. Use it only if the user asked for every user-global host. Wrappers: install.sh, install.ps1. For Cursor, leave lit_fetch.py in this clone or in a native install. Do not copy it into .cursor/rules/.
-5. Verify by host. Do not apply the other host's check.
+5. Verify by host. Do not apply the other host&#x27;s check.
     - Not Cursor: the installed folder contains SKILL.md and lit_fetch.py (4 skills, matches SKILLS.md; lit-protocol, lit-screen, and lit-scheme carry SKILL.md only).
-    - Cursor: the repo contains .cursor/rules/lit-capture.mdc, lit-protocol.mdc, lit-screen.mdc, and lit-scheme.mdc. The script is this clone's skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
+    - Cursor: the repo contains .cursor/rules/lit-capture.mdc, lit-protocol.mdc, lit-screen.mdc, and lit-scheme.mdc. The script is this clone&#x27;s skills/lit-capture/lit_fetch.py, or a native install elsewhere. See docs/other-agents.md.
 6. After each capture, drain the brief queue with --enrich-pending and write briefs through the script (--brief-write). See docs/skill-usage.md. Do not stop at capture.
-7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: "Capture this one: 10.1038/nature12373".
+7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: &quot;Capture this one: 10.1038/nature12373&quot;.
 
 Note the MPL-2.0 licence in LICENSE and brand policy in TRADEMARKS.md.
 
 If a step fails (Python missing, wrong skill count on a non-Cursor install, install path refused, or a Cursor check that looks for lit_fetch.py inside .cursor/rules/), stop and report the exact failure and the README section that applies. Do not invent a layout.</pre>
-      </details>
-      <script>
-      (function () {
-        var btn = document.getElementById("install-copy");
-        var pre = document.getElementById("install-prompt");
-        var live = document.querySelector(".copy-status");
-        if (!btn || !pre || !live) return;
-        function report(ok) {
-          live.textContent = ok ? "Copied" : "Copy failed. Select the text below.";
-          if (!ok) {
-            var box = pre.closest("details");
-            if (box) box.open = true;
-          }
-        }
-        function legacy(text) {
-          var ta = document.createElement("textarea");
-          ta.value = text;
-          ta.setAttribute("readonly", "");
-          ta.style.position = "fixed";
-          ta.style.left = "-9999px";
-          document.body.appendChild(ta);
-          ta.select();
-          var ok = false;
-          try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-          document.body.removeChild(ta);
-          return ok;
-        }
-        btn.addEventListener("click", function () {
-          var text = pre.textContent;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () { report(true); }, function () { report(legacy(text)); });
-          } else {
-            report(legacy(text));
-          }
-        });
-      })();
-      </script>
+</details>
+<script>
+(function () {
+  var btn = document.getElementById("install-copy");
+  var pre = document.getElementById("install-prompt");
+  var live = document.querySelector(".copy-status");
+  if (!btn || !pre || !live) return;
+  function report(ok) {
+    live.textContent = ok ? "Copied" : "Copy failed. Select the text below.";
+    if (!ok) {
+      var box = pre.closest("details");
+      if (box) box.open = true;
+    }
+  }
+  function legacy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  btn.addEventListener("click", function () {
+    var text = pre.textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { report(true); }, function () { report(legacy(text)); });
+    } else {
+      report(legacy(text));
+    }
+  });
+})();
+</script>
+
     </div>
   </div>
-  <img class="hero-card" src="title-card.png" width="1280" height="720" alt="Skill overview card for jgs-lit-memory: a git-tracked literature corpus of paper records, citations, and analysis briefs, with a QR code linking to the repository.">
+  <div class="hero-media">
+    <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory" aria-label="JGS Lit Memory on GitHub">
+      <img src="title-card.png?v=5" alt="JGS Lit Memory overview card" width="1280" height="720">
+    </a>
+  </div>
+  </div>
 </div></div>
 
 <section id="what"><div class="wrap">
@@ -136,6 +147,11 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
     <div class="cell"><h3>Corpus answers first</h3><p>A generated <code>.lit/SKILL.md</code> index carries counts and query recipes, so the agent checks the corpus before re-searching OpenAlex.</p></div>
   </div>
   <p class="lead" style="margin-top:1.5rem"><b>One paper end to end.</b> Capture writes the record under <code>papers/</code>, adds citation edges to <code>graph/edges.jsonl</code>, and creates a <code>pending</code> stub at <code>.lit/briefs/&lt;W-id&gt;.json</code>. The agent drains the enrichment queue with <code>--enrich-pending</code>, drafts the brief, submits it through <code>--brief-write</code>, and verifies it with <code>--brief-check</code>. The script never calls an LLM; it stubs, lists, validates, and atomically writes.</p>
+  <div class="grid g3" style="margin-top:1.5rem">
+    <div class="cell"><h3>Stable identity</h3><p>One OpenAlex W-id per paper. 301 merges are recorded in <code>graph/aliases.json</code>.</p></div>
+    <div class="cell"><h3>Git-tracked provenance</h3><p><code>.lit/</code> is plain files in your project history. Briefs record each claim's <code>basis</code>.</p></div>
+    <div class="cell"><h3>CC0 metadata</h3><p>OpenAlex metadata is CC0. Questions and ideas go to <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/discussions">GitHub Discussions</a>.</p></div>
+  </div>
 </div></section>
 
 <section id="brief"><div class="wrap">
@@ -144,9 +160,7 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
   <div class="sheet" style="margin-top:1.5rem;padding:0;overflow:auto">
   <table class="data">
     <caption>Brief anatomy. The script derives <code>status</code> and <code>basis</code> on every write; it never takes them from the payload.</caption>
-    <thead>
-      <tr><th>Field group</th><th>Written by</th><th>Rule</th></tr>
-    </thead>
+    <thead><tr><th>Field group</th><th>Written by</th><th>Rule</th></tr></thead>
     <tbody>
       <tr><td>overview, claims (with in-paper <code>supports</code> / <code>contradicts</code> graph), methods, limits, why it matters</td><td>Agent</td><td>Drafted by the agent, submitted through <code>--brief-write</code>.</td></tr>
       <tr><td><code>status</code>, <code>basis</code></td><td>Script</td><td>Derived on every write. Never taken from the payload.</td></tr>
@@ -163,7 +177,7 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
 </div></section>
 
 <section id="layout"><div class="wrap">
-  <div class="shead"><span class="label">&sect;03 &middot; Corpus layout</span><h2>Plain files, git-tracked</h2></div>
+  <div class="shead"><span class="label">&sect;03 &middot; Layout</span><h2>Plain files, git-tracked</h2></div>
   <p class="lead"><code>.lit/</code> lives in the project that produced it and is git-tracked there.</p>
   <div class="sheet" style="margin-top:1.5rem"><pre><span class="c"># the whole corpus, committed beside your code</span>
 .lit/
@@ -183,9 +197,7 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
   <div class="sheet" style="margin-top:1.5rem;padding:0;overflow:auto">
   <table class="data">
     <caption>Resolution verbs. Exit codes: 0 success or already present, 1 failure, 2 usage error.</caption>
-    <thead>
-      <tr><th>Invocation</th><th>Behavior</th></tr>
-    </thead>
+    <thead><tr><th>Invocation</th><th>Behavior</th></tr></thead>
     <tbody>
       <tr><td><code>--doi &lt;doi&gt;</code></td><td>Singleton capture by DOI (free). seed=true, source=capture.</td></tr>
       <tr><td><code>--openalex &lt;W-id&gt;</code></td><td>Singleton capture by W-id (free). Same write semantics.</td></tr>
@@ -204,14 +216,14 @@ If a step fails (Python missing, wrong skill count on a non-Cursor install, inst
       <tr><td><code>--merge &lt;W-old&gt; --into &lt;W-kept&gt;</code></td><td>Fold a duplicate version into the kept record: alias, repoint edges, merge briefs, delete the old record.</td></tr>
     </tbody>
   </table>
-  <p class="lead" style="margin-top:1rem">Common flags: <code>--dir &lt;path&gt;</code> (default <code>.lit</code>), <code>--api-key &lt;key&gt;</code> (default env <code>OPENALEX_API_KEY</code>), <code>--seed</code>, <code>--author</code>, <code>--year</code>.</p>
+  <p class="lead" style="margin-top:1rem;padding:0 16px 16px">Common flags: <code>--dir &lt;path&gt;</code> (default <code>.lit</code>), <code>--api-key &lt;key&gt;</code> (default env <code>OPENALEX_API_KEY</code>), <code>--seed</code>, <code>--author</code>, <code>--year</code>.</p>
   </div>
   <p class="lead" style="margin-top:1.5rem"><b>Limits.</b> Abstracts come only from OpenAlex's inverted index and are null on roughly 40 to 55 percent of works. <code>referenced_works</code> is lossy relative to printed reference lists, so the graph is biased toward DOI-matchable citations. The corpus is for identity, graph, and retrieval, not full text. Budgeted calls (title searches, batches, inbox triage) warn and draw on a small keyless daily budget without an API key; singleton DOI and W-id lookups are free.</p>
 </div></section>
 
 <section id="agents"><div class="wrap">
   <div class="shead"><span class="label">&sect;05 &middot; Agents</span><h2>One pack, every main host</h2></div>
-  <p class="lead"><code>install.py</code> already targets the main coding agents. Native folder copy for ZCode, Claude Code, OpenAI Codex, GitHub Copilot CLI, and OpenClaw. Gemini CLI as an extension. Cursor as project-local rules. Run <code>python install.py --agent all</code> for the user-global hosts, then <code>--agent cursor</code> in the repo that needs rules. Per-path table: <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/docs/other-agents.md">docs/other-agents.md</a>.</p>
+  <p class="lead"><code>install.py</code> targets the main coding agents: native folder copy for ZCode, Claude Code, OpenAI Codex, GitHub Copilot CLI, and OpenClaw; Gemini CLI as an extension; Cursor as project-local rules. Run <code>python install.py --agent all</code> for the user-global hosts, then <code>--agent cursor</code> in the repo that needs rules. Per-path table: <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/docs/other-agents.md">docs/other-agents.md</a>.</p>
   <div class="grid g3" style="margin-top:1.5rem">
     <div class="cell"><h3>ZCode</h3><p>Native folder. <code>~/.zcode/skills/&lt;skill&gt;/</code>. <code>--agent zcode</code></p></div>
     <div class="cell"><h3>Claude Code</h3><p>Native folder, namespaced. <code>~/.claude/skills/jgs/&lt;skill&gt;/</code>. <code>--agent claude</code></p></div>
@@ -242,21 +254,8 @@ python "$HOME/.zcode/skills/lit-capture/lit_fetch.py" --inbox</pre></div>
   <p class="lead" style="margin-top:1.5rem">Full invoke and first-run detail, limits, and corpus layout: <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/docs/skill-usage.md">docs/skill-usage.md</a>. Skill index: <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/SKILLS.md">SKILLS.md</a>.</p>
 </div></section>
 
-<section id="why"><div class="wrap">
-  <div class="shead"><span class="label">&sect;07 &middot; Why</span><h2>Ask the corpus before the internet</h2></div>
-  <p class="lead">Research conversations re-find the same papers every week. The corpus keeps them: stable identity, offline capture, plain files your git history already tracks.</p>
-  <div class="grid g3" style="margin-top:1.5rem">
-    <div class="cell"><h3>Stable identity</h3><p>One OpenAlex W-id per paper. 301 merges are recorded in <code>graph/aliases.json</code>.</p></div>
-    <div class="cell"><h3>Offline inbox</h3><p>Capture needs no network. Triage resolves later and keeps failures queued with their reason.</p></div>
-    <div class="cell"><h3>Git-tracked provenance</h3><p><code>.lit/</code> is plain files in your project history. Briefs record each claim's <code>basis</code>.</p></div>
-    <div class="cell"><h3>Portable across hosts</h3><p>One pack installs into ZCode, Claude Code, Codex, Copilot CLI, OpenClaw, Gemini CLI, and Cursor.</p></div>
-    <div class="cell"><h3>CC0 metadata</h3><p>OpenAlex metadata is CC0.</p></div>
-  </div>
-  <p class="lead" style="margin-top:1.5rem">Questions and ideas go to <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/discussions">GitHub Discussions</a>.</p>
-</div></section>
-
 <section id="install"><div class="wrap">
-  <div class="shead"><span class="label">&sect;08 &middot; Install</span><h2>Clone, install, restart, capture</h2></div>
+  <div class="shead"><span class="label">&sect;07 &middot; Install</span><h2>Clone, install, restart, capture</h2></div>
   <p class="lead">Prerequisites: Python 3.9+ (stdlib only), network access to api.openalex.org, an OpenAlex API key optional. Install into every user-global host, or pick one. Restart the agent session so it discovers the skill.</p>
   <div class="sheet" style="margin-top:1.5rem"><pre><span class="c"># Python 3.9+, stdlib only. OpenAlex over HTTPS.</span>
 git clone https://github.com/jgsystemsconsulting/jgs-lit-memory
@@ -267,18 +266,18 @@ python install.py --dry-run
 python install.py --list-agents</pre></div>
   <p class="lead" style="margin-top:1.5rem">Prefer your agent to do it? The paste-ready "Install with your AI agent" prompt is in the <a href="https://github.com/jgsystemsconsulting/jgs-lit-memory/blob/main/README.md">README</a>. In-host install also works: Claude Code <code>/plugin marketplace add jgsystemsconsulting/jgs-lit-memory</code>, Gemini <code>gemini extensions install</code> from the repo URL.</p>
 </div></section>
-</main>
 
+</main>
 <footer><div class="wrap">
   <div class="tblock">
-    <div><span class="label">Product</span><b>jgs-lit-memory</b></div>
-    <div><span class="label">Rev</span><b>1.4.0</b></div>
-    <div><span class="label">Licence</span><b>MPL-2.0</b></div>
-    <div><span class="label">Repository</span><b><a href="https://github.com/jgsystemsconsulting/jgs-lit-memory">github.com/jgsystemsconsulting</a></b></div>
-    <div><span class="label">Source</span><b>OpenAlex (CC0 metadata)</b></div>
-    <div><span class="label">Owner</span><b>JG Systems Consulting Ltd</b></div>
+      <div class="tcell"><span class="tl">Product</span><b>jgs-lit-memory</b></div>
+    <div class="tcell"><span class="tl">Rev</span><b>1.4.0</b></div>
+    <div class="tcell"><span class="tl">Licence</span><b>MPL-2.0</b></div>
+    <div class="tcell"><span class="tl">Repository</span><b>jgsystemsconsulting/jgs-lit-memory</b></div>
+    <div class="tcell"><span class="tl">Engine</span><b>OpenAlex (CC0 metadata)</b></div>
+    <div class="tcell"><span class="tl">Owner</span><b>JG Systems Consulting Ltd</b></div>
   </div>
-  <p class="foot-note">&copy; 2026 JG Systems Consulting Ltd. MPL-2.0 Licence. See LICENSE and TRADEMARKS.md. To request a commercial or academic licence for JGSC Labs products, or if you are unsure which licence you need, use <a href="https://labs.jgsystemsconsulting.com/licensing.html">labs.jgsystemsconsulting.com/licensing.html</a>.</p>
+  <p class="fnote">© 2026 JG Systems Consulting Ltd. MPL-2.0 Licence. See LICENSE and TRADEMARKS.md. To request a commercial or academic licence for JGSC Labs products, or if you are unsure which licence you need, use <a href="https://labs.jgsystemsconsulting.com/licensing.html">https://labs.jgsystemsconsulting.com/licensing.html</a></p>
 </div></footer>
 
 </body>
