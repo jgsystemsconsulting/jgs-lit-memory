@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 """Install in-repo skills into a coding agent (RR-S-02/03/15).
 
 Default (zcode): copy each skills/<name>/ package into ~/.zcode/skills/<name>/

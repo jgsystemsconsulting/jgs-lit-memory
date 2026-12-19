@@ -1,5 +1,5 @@
 <!-- Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE. -->
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 
 ## Summary
 
@@ -20,7 +20,7 @@ One concern per PR. Link the issue if there is one.
 - [ ] `skills/lit-capture/SKILL.md` keeps `## When to use` and a Prerequisites marker; the capture procedure stays a procedure, not an API reference.
 - [ ] Human-facing prose carries no em dashes; versions in touched files agree with RELEASE-INFO.txt.
 - [ ] This PR contains no secrets, tokens, keys, or credentials.
-- [ ] I have the right to license this contribution under the repo licence (see LICENSE).
+- [ ] I have the right to license this contribution under the repo licence (MPL-2.0, see LICENSE) and commits include `Signed-off-by:` (DCO).
 
 ## Tests run
 

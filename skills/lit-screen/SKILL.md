@@ -3,7 +3,7 @@ name: lit-screen
 description: Screen a literature review candidate pool. Use when candidates.json exists and the user wants to screen search results, decide includes and excludes with reasons, audit LLM screening, or send reviewed includes to the capture inbox. Ships SKILL.md only and runs lit-capture's shared lit_fetch.py verbs. Not for capturing a single paper (lit-capture), setting up a review protocol (lit-protocol), or running searches (lit-capture --search).
 ---
 <!-- Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE. -->
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 # lit-screen
 
 Run this procedure. Screening means applying the review protocol's

@@ -1,6 +1,12 @@
 jgs-lit-memory
 Copyright (c) 2026 JG Systems Consulting Ltd.
 
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, you can obtain one at
+https://mozilla.org/MPL/2.0/. See LICENSE for the full license text.
+
+Brand names, logos, and trademarks are not licensed under MPL-2.0. See TRADEMARKS.md.
+
 This product distributes no third-party components. It calls the OpenAlex
 REST API (https://openalex.org) over the network at run time; OpenAlex
 metadata is CC0 (https://creativecommons.org/publicdomain/zero/1.0/).

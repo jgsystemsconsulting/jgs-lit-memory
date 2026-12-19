@@ -1,6 +1,6 @@
 <!--
-Copyright (c) 2026 JG Systems Consulting Ltd. All Rights Reserved.
-See LICENSE for terms.
+Copyright (c) 2026 JG Systems Consulting Ltd. See LICENSE and TRADEMARKS.md.
+SPDX-License-Identifier: MPL-2.0
 -->
 
 # Distribution ledger · jgs-lit-memory
@@ -22,7 +22,7 @@ Last reviewed: 1.4.0 / 2026-12-11
 |---|---|---|---|---|
 | Claude Code: `/plugin marketplace add jgsystemsconsulting/jgs-lit-memory` | `.claude-plugin/` | works at repo level | Manifest shipped; installable from the repo today. | 2026-09-17 |
 | Claude Code: anthropics/claude-plugins-official directory | `.claude-plugin/` | planned | Submit after repo publish; curated review, human web form. | 2026-09-17 |
-| Cursor: cursor.com/marketplace/publish | `.cursor-plugin/` | planned | MIT licence qualifies (§0.3). Submit after repo publish; manually reviewed form. | 2026-09-17 |
+| Cursor: cursor.com/marketplace/publish | `.cursor-plugin/` | planned | MPL-2.0 licence qualifies (§0.3). Submit after repo publish; manually reviewed form. | 2026-09-17 |
 | OpenAI Codex CLI: Plugin Directory | `.agents/plugins/` (plus legacy `.claude-plugin/` back-compat) | planned | Submit after repo publish; maintainer action. | 2026-09-17 |
 | Gemini CLI: geminicli.com/extensions gallery | `gemini-extension.json` | planned | Auto-indexed crawler: needs the `gemini-cli-extension` topic, root manifest, and a tag. Topic and tag are applied at publish; listing follows the daily crawl. | 2026-09-17 |
 
@@ -32,7 +32,7 @@ Last reviewed: 1.4.0 / 2026-12-11
 |---|---|---|---|---|
 | GitHub About + topics + Release | `scripts/configure_repo.sh` | in progress | Applied by the checked-in script at publish (RR-B-21 description, homepage, 15 topics incl. one per host). Description and topic set re-reviewed for search on 2026-09-17: `openalex-api` dropped (redundant), `claude-skills` / `skill-md` / `gemini-cli-extension` / `academic-research` / `research-tools` / `literature-search` added; `zotero` / `bibliography` deliberately excluded (not a reference manager; intent mismatch). | 2026-09-17 |
 | Org catalogue (labs.jgsystemsconsulting.com) | site entry | planned | RR-B-19 product entry; links install + licensing. Maintainer adds at next site update. | 2026-09-17 |
-| Community lists: awesome-claude-skills, awesome-gemini-cli-extensions | PR entry | deferred | MIT qualifies, but both lists are discretionary and manually reviewed. Revisit after first external usage signal rather than at first release. | 2026-09-17 |
+| Community lists: awesome-claude-skills, awesome-gemini-cli-extensions | PR entry | deferred | MPL-2.0 qualifies, but both lists are discretionary and manually reviewed. Revisit after first external usage signal rather than at first release. | 2026-09-17 |
 
 ## Feedback-loop notes
 

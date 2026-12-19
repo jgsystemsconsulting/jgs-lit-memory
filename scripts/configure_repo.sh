@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 # Idempotent platform configuration (RR-B-21/23) via the gh CLI. The standard
 # requires platform state to be applied by a checked-in script, not clicked.
 set -euo pipefail

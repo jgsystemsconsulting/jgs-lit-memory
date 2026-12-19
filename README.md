@@ -1,10 +1,10 @@
 <!-- Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE. -->
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: MPL-2.0 -->
 
 # jgs-lit-memory
 
 <p align="center">
-  <img src="https://img.shields.io/badge/licence-MIT-green" alt="Licence: MIT">
+  <img src="https://img.shields.io/badge/licence-MPL--2.0-blue" alt="Licence: MPL-2.0">
   <img src="https://img.shields.io/badge/version-1.4.0-green" alt="Version 1.4.0">
   <img src="https://img.shields.io/badge/skills-4-blueviolet" alt="4 skills">
   <img src="https://img.shields.io/badge/tested%20with-ZCode-8A2BE2" alt="Tested with ZCode">
@@ -89,7 +89,7 @@ Do this in order.
 6. After each capture, drain the brief queue with --enrich-pending and write briefs through the script (--brief-write). See docs/skill-usage.md. Do not stop at capture.
 7. Tell the user to fully restart the agent session so it rediscovers skills, then show this first-run example: "Capture this one: 10.1038/nature12373".
 
-Note the MIT licence in LICENSE.
+Note the MPL-2.0 licence in LICENSE and brand policy in TRADEMARKS.md.
 
 If a step fails (Python missing, wrong skill count on a non-Cursor install, install path refused, or a Cursor check that looks for lit_fetch.py inside .cursor/rules/), stop and report the exact failure and the README section that applies. Do not invent a layout.
 ```
@@ -240,7 +240,7 @@ to set it: [docs/skill-usage.md](docs/skill-usage.md#the-openalex-api-key).
 
 ## Licence
 
-MIT. Copyright (c) 2026 JG Systems Consulting Ltd. See [LICENSE](LICENSE).
+MPL-2.0. Copyright (c) 2026 JG Systems Consulting Ltd. See [LICENSE](LICENSE) and [TRADEMARKS.md](TRADEMARKS.md).
 Fork, adapt, and redistribute under the same terms. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 

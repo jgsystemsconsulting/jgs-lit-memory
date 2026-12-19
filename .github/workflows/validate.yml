@@ -21,7 +21,7 @@ jobs:
           python3 - <<'PY'
           import pathlib, sys
           required = [
-              "LICENSE", "COPYRIGHT", "NOTICE", "README.md", "CHANGELOG.md",
+              "LICENSE", "COPYRIGHT", "NOTICE", "TRADEMARKS.md", "README.md", "CHANGELOG.md",
               "RELEASE-INFO.txt", "CITATION.cff", "SECURITY.md",
               "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", ".gitignore",
               "SKILLS.md", "docs/skill-usage.md", "docs/other-agents.md",
@@ -130,12 +130,13 @@ jobs:
               ["git", "ls-files"], capture_output=True, text=True, check=True
           ).stdout.splitlines()
           sentinel = "Copyright (c) 2026 JG Systems Consulting Ltd"
+          spdx_sentinel = "SPDX-License-Identifier: MPL-2.0"
           missing = []
           for f in tracked:
               if not f.endswith(".py"):
                   continue
               head = pathlib.Path(f).read_text(encoding="utf-8", errors="ignore")[:600]
-              if sentinel not in head or "SPDX-License-Identifier" not in head:
+              if sentinel not in head or spdx_sentinel not in head:
                   missing.append(f)
           if missing:
               print("::error::header/SPDX missing: " + ", ".join(missing[:20]))

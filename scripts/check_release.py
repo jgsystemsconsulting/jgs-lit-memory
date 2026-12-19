@@ -1,5 +1,5 @@
 # Copyright (c) 2026 JG Systems Consulting Ltd. Source: https://github.com/jgsystemsconsulting/jgs-lit-memory. See LICENSE.
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: MPL-2.0
 """Release gate (RR-B-15). Run locally: python scripts/check_release.py
 
 Local coverage: required files, forbidden tracked paths, forbidden-content
@@ -27,6 +27,7 @@ REQUIRED = [
     "LICENSE",
     "COPYRIGHT",
     "NOTICE",
+    "TRADEMARKS.md",
     "README.md",
     "CHANGELOG.md",
     "RELEASE-INFO.txt",
@@ -90,6 +91,7 @@ MACHINE_LOCAL = [
 ]
 
 HEADER_SENTINEL = "Copyright (c) 2026 JG Systems Consulting Ltd"
+SPDX_SENTINEL = "SPDX-License-Identifier: MPL-2.0"
 
 TEXT_SUFFIXES = (".py", ".md", ".txt", ".yml", ".yaml", ".json", ".cff", ".html",
                  ".sh", ".ps1", ".css")
@@ -161,7 +163,7 @@ def check_headers(tracked: list[str]) -> bool:
         if not f.endswith(".py"):
             continue
         head = pathlib.Path(f).read_text(encoding="utf-8", errors="ignore")[:600]
-        if HEADER_SENTINEL not in head or "SPDX-License-Identifier" not in head:
+        if HEADER_SENTINEL not in head or SPDX_SENTINEL not in head:
             missing.append(f)
     if missing:
         fail("python header/SPDX missing: " + ", ".join(missing[:20]))
